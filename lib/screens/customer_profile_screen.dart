@@ -37,7 +37,13 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     );
   }
 
-  Widget _buildFloatingButton({required IconData icon, required VoidCallback onTap}) {
+  Widget _buildFloatingButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    Color iconColor = Colors.white,
+    double iconSize = 24,
+    bool showBorder = true,
+  }) {
     return Container(
       margin: const EdgeInsets.all(8),
       decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 10, offset: const Offset(0, 4))]),
@@ -49,8 +55,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           onTap: onTap,
           child: Container(
             width: 48, height: 48,
-            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withOpacity(0.15), width: 1.5)),
-            child: Icon(icon, color: Colors.white, size: 24),
+            decoration: BoxDecoration(shape: BoxShape.circle, border: showBorder ? Border.all(color: Colors.white.withOpacity(0.15), width: 1.5) : null),
+            child: Icon(icon, color: iconColor, size: iconSize),
           ),
         ),
       ),
@@ -78,7 +84,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('حذف العميل', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('هل أنت متأكد من حذف العميل (${customer.primaryName})؟\nسيتم نقله مع جميع عملياته إلى سلة المحذوفات.', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.6), textAlign: TextAlign.center),
+        content: Text('هل أنت متأكد من حذف العميل (${customer.primaryName})؟\nسيتم نقله مع جميع طلباته إلى سلة المحذوفات.', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.6), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -132,14 +138,21 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               backgroundColor: Colors.transparent,
               elevation: 0, centerTitle: true, toolbarHeight: 70, leadingWidth: 70,
               leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
-              title: const SizedBox.shrink(),
+              title: const Text('ملف العميل', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
               actions: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 12),
-                  child: IconButton(
-                    icon: const Icon(Icons.edit, color: kPrimary, size: 22),
-                    tooltip: 'تعديل البيانات',
-                    onPressed: () => _openEditScreen(customer),
+                SizedBox(
+                  width: 70,
+                  child: Center(
+                    child: Tooltip(
+                      message: 'تعديل البيانات',
+                      child: _buildFloatingButton(
+                        icon: Icons.edit,
+                        onTap: () => _openEditScreen(customer),
+                        iconColor: kPrimary,
+                        iconSize: 22,
+                        showBorder: false,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -157,7 +170,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                         Expanded(
                           child: Column(
                             children: [
-                              const Text('العمليات المكتملة', style: TextStyle(color: kTextSecondary, fontSize: 12, fontWeight: FontWeight.w500)),
+                              const Text('الطلبات المكتملة', style: TextStyle(color: kTextSecondary, fontSize: 12, fontWeight: FontWeight.w500)),
                               const SizedBox(height: 8),
                               Text('$deliveredCount', style: const TextStyle(color: kTextPrimary, fontSize: 26, fontWeight: FontWeight.bold)),
                             ],
@@ -211,20 +224,12 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                           ],
                         ),
 
-                        // الأسماء البديلة
+                        // الكنية
                         if (customer.aliases.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: customer.aliases.map((a) => Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: kPrimary.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(a, style: const TextStyle(color: kPrimary, fontSize: 12, fontWeight: FontWeight.w500)),
-                            )).toList(),
+                          const SizedBox(height: 4),
+                          Text(
+                            customer.aliases.join(' | '),
+                            style: TextStyle(color: kTextSecondary.withOpacity(0.7), fontSize: 11, fontWeight: FontWeight.w500),
                           ),
                         ],
 
@@ -238,18 +243,40 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                           label: 'رقم الهاتف',
                           value: (customer.primaryPhone != null && customer.primaryPhone!.isNotEmpty)
                               ? customer.primaryPhone!
-                              : 'غير محدد',
+                              : 'لا يوجد',
                           isEmpty: customer.primaryPhone == null || customer.primaryPhone!.isEmpty,
-                          isLtr: true,
+                          isLtr: customer.primaryPhone != null && customer.primaryPhone!.isNotEmpty,
                         ),
 
-                        // الأرقام الثانوية
-                        if (customer.secondaryPhones.isNotEmpty) ...[
+                        // الرقم الثانوي (يظهر دائماً)
+                        const SizedBox(height: 14),
+                        _buildInfoRow(
+                          icon: Icons.phone_android_outlined,
+                          label: 'الرقم الثانوي',
+                          value: customer.secondaryPhones.isNotEmpty ? customer.secondaryPhones[0] : 'لا يوجد',
+                          isEmpty: customer.secondaryPhones.isEmpty,
+                          isLtr: customer.secondaryPhones.isNotEmpty,
+                        ),
+
+                        // الرقم الثانوي الثاني (يظهر فقط إذا موجود)
+                        if (customer.secondaryPhones.length > 1) ...[
                           const SizedBox(height: 14),
                           _buildInfoRow(
                             icon: Icons.phone_android_outlined,
-                            label: customer.secondaryPhones.length > 1 ? 'أرقام إضافية' : 'رقم إضافي',
-                            value: customer.secondaryPhones.join('  •  '),
+                            label: 'الرقم الثانوي الثاني',
+                            value: customer.secondaryPhones[1],
+                            isEmpty: false,
+                            isLtr: true,
+                          ),
+                        ],
+
+                        // الرقم الثانوي الثالث (يظهر فقط إذا موجود)
+                        if (customer.secondaryPhones.length > 2) ...[
+                          const SizedBox(height: 14),
+                          _buildInfoRow(
+                            icon: Icons.phone_android_outlined,
+                            label: 'الرقم الثانوي الثالث',
+                            value: customer.secondaryPhones[2],
                             isEmpty: false,
                             isLtr: true,
                           ),
@@ -260,7 +287,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                         _buildInfoRow(
                           icon: Icons.location_on_outlined,
                           label: 'العنوان',
-                          value: (customer.address != null && customer.address!.isNotEmpty) ? customer.address! : 'غير محدد',
+                          value: (customer.address != null && customer.address!.isNotEmpty) ? customer.address! : 'لا يوجد',
                           isEmpty: customer.address == null || customer.address!.isEmpty,
                         ),
 
@@ -277,26 +304,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   ),
                   const SizedBox(height: _gap),
 
-                  // ═══ 3. زر VIP ═══
-                  SizedBox(
-                    height: 52,
-                    child: OutlinedButton.icon(
-                      onPressed: _toggleVip,
-                      icon: Icon(customer.isVip ? Icons.star : Icons.star_border, color: _kGold, size: 22),
-                      label: Text(
-                        customer.isVip ? 'إزالة تمييز VIP' : 'تمييز كعميل VIP',
-                        style: const TextStyle(color: _kGold, fontSize: 15, fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: _kGold.withOpacity(customer.isVip ? 0.15 : 0.08),
-                        side: BorderSide(color: _kGold.withOpacity(customer.isVip ? 0.8 : 0.4), width: 1.5),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: _gap),
-
-                  // ═══ 4. بطاقة السجل ═══
+                  // ═══ 3. بطاقة السجل ═══
                   Material(
                     color: Colors.transparent,
                     child: InkWell(
@@ -321,7 +329,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                                 children: [
                                   Text('السجل', style: TextStyle(color: kTextPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
                                   SizedBox(height: 3),
-                                  Text('عرض العمليات المكتملة', style: TextStyle(color: kTextSecondary, fontSize: 12)),
+                                  Text('عرض الطلبات المكتملة', style: TextStyle(color: kTextSecondary, fontSize: 12)),
                                 ],
                               ),
                             ),
@@ -333,18 +341,43 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   ),
                   const SizedBox(height: _gap),
 
-                  // ═══ 5. زر حذف العميل ═══
+                  // ═══ 4. زر عميل مميز (الظل يظهر فقط عند التفعيل) ═══
                   SizedBox(
                     height: 52,
-                    child: OutlinedButton.icon(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: kScaffoldBg,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: customer.isVip
+                            ? [BoxShadow(color: _kGold.withOpacity(0.25), blurRadius: 12, offset: const Offset(0, 6))]
+                            : null,
+                      ),
+                      child: OutlinedButton.icon(
+                        onPressed: _toggleVip,
+                        icon: Icon(customer.isVip ? Icons.star : Icons.star_border, color: _kGold, size: 22),
+                        label: const Text(
+                          'عميل مميز',
+                          style: TextStyle(color: _kGold, fontSize: 15, fontWeight: FontWeight.bold),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: _kGold.withOpacity(customer.isVip ? 0.15 : 0.08),
+                          side: BorderSide(color: _kGold.withOpacity(customer.isVip ? 0.35 : 0.2), width: 1),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: _gap),
+
+                  // ═══ 5. زر حذف العميل (نص فقط) ═══
+                  SizedBox(
+                    height: 52,
+                    child: TextButton(
                       onPressed: () => _showDeleteDialog(customer),
-                      icon: const Icon(Icons.delete_outline, color: _kRed, size: 20),
-                      label: const Text('حذف العميل', style: TextStyle(color: _kRed, fontSize: 15, fontWeight: FontWeight.bold)),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: _kRed.withOpacity(0.1),
-                        side: BorderSide(color: _kRed.withOpacity(0.35), width: 1.5),
+                      style: TextButton.styleFrom(
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
+                      child: const Text('حذف العميل', style: TextStyle(color: _kRed, fontSize: 15, fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],

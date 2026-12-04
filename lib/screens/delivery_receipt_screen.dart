@@ -40,8 +40,9 @@ class DeliveryReceiptScreen extends StatelessWidget {
     final storeName = DataService.instance.getStoreName();
     final template = DataService.instance.getWhatsAppTemplate();
     final firstSerial = operations.isNotEmpty ? operations.first.serial : '';
+    final today = DateTime.now();
     final dateStr =
-        '${dateTime.year}-${dateTime.month.toString().padLeft(2, '0')}-${dateTime.day.toString().padLeft(2, '0')}';
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
 
     String msg = template;
     msg = msg.replaceAll('[اسم العميل]', customer.primaryName);
@@ -84,13 +85,13 @@ class DeliveryReceiptScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final primaryPhone = (customer.primaryPhone != null && customer.primaryPhone!.isNotEmpty)
         ? customer.primaryPhone!
-        : 'غير محدد';
+        : 'لا يوجد';
     final secondaryPhone = customer.secondaryPhones.isNotEmpty
         ? customer.secondaryPhones.join(' • ')
-        : 'غير محدد';
+        : 'لا يوجد';
     final address = (customer.address != null && customer.address!.isNotEmpty)
         ? customer.address!
-        : 'غير محدد';
+        : 'لا يوجد';
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -131,18 +132,28 @@ class DeliveryReceiptScreen extends StatelessWidget {
                     'وصل التوصيل',
                     style: TextStyle(
                       color: kTextPrimary,
-                      fontSize: 19,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
                     ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'هذا الوصل يتحدّث تلقائياً بعد كل عملية مسح طلب جديد',
+                    style: TextStyle(
+                      color: kTextSecondary.withOpacity(0.85),
+                      fontSize: 11.5,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
-                  _buildLine('العميل', customer.primaryName, isPrimary: true),
+                  _buildLine('العميل', customer.primaryName, isPrimary: true, icon: Icons.person),
                   const SizedBox(height: 8),
-                  _buildLine('الأساسي', primaryPhone, isLtr: true),
+                  _buildLine('الأساسي', primaryPhone, isLtr: true, icon: Icons.phone),
                   const SizedBox(height: 8),
-                  _buildLine('الاحتياطي', secondaryPhone, isLtr: true),
+                  _buildLine('الاحتياطي', secondaryPhone, isLtr: true, icon: Icons.phone),
                   const SizedBox(height: 8),
-                  _buildLine('العنوان', address),
+                  _buildLine('العنوان', address, icon: Icons.location_on, iconColor: const Color(0xFFE53935)),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 14),
                     child: Divider(color: Colors.white12, height: 1),
@@ -151,30 +162,10 @@ class DeliveryReceiptScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   _buildLine('عدد الطلبات', '${operations.length}'),
                   const SizedBox(height: 8),
-                  _buildLine('التاريخ', _formatDate(dateTime), isLtr: true),
+                  _buildLine('التاريخ', _formatDate(DateTime.now()), isLtr: true),
                   const SizedBox(height: 20),
                   Row(
                     children: [
-                      Expanded(
-                        flex: 6,
-                        child: ElevatedButton(
-                          onPressed: () => _sendToWhatsApp(context),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF25D366),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: const Text(
-                            'واتساب',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
                       Expanded(
                         flex: 4,
                         child: OutlinedButton(
@@ -190,6 +181,34 @@ class DeliveryReceiptScreen extends StatelessWidget {
                           child: const Text(
                             'إغلاق',
                             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 6,
+                        child: ElevatedButton(
+                          onPressed: () => _sendToWhatsApp(context),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: const [
+                              Text(
+                                'واتساب',
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                              ),
+                              SizedBox(width: 8),
+                              Icon(Icons.send, color: Colors.white, size: 18),
+                            ],
                           ),
                         ),
                       ),
@@ -209,10 +228,16 @@ class DeliveryReceiptScreen extends StatelessWidget {
     String value, {
     bool isPrimary = false,
     bool isLtr = false,
+    IconData? icon,
+    Color? iconColor,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (icon != null) ...[
+          Icon(icon, color: iconColor ?? kTextSecondary, size: 17),
+          const SizedBox(width: 8),
+        ],
         Text(
           '$label ',
           style: const TextStyle(
@@ -221,6 +246,7 @@ class DeliveryReceiptScreen extends StatelessWidget {
             fontWeight: FontWeight.w400,
           ),
         ),
+        if (icon != null) const SizedBox(width: 10),
         Expanded(
           child: Text(
             value,

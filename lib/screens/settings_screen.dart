@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import 'printer_settings_screen.dart';
-import 'store_name_screen.dart';
 import 'data_management_screen.dart';
 import 'app_info_screen.dart';
 import 'whatsapp_messages_screen.dart';
@@ -36,7 +35,7 @@ class SettingsScreen extends StatelessWidget {
             width: 48, height: 48,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withOpacity(0.15), width: 1.5),
+              border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
             ),
             child: Icon(icon, color: Colors.white, size: 24),
           ),
@@ -71,15 +70,6 @@ class SettingsScreen extends StatelessWidget {
             children: [
               _buildListCard(
                 context: context,
-                title: 'اسم المتجر',
-                subtitle: 'تعديل اسم المتجر الذي يظهر في الملصقات',
-                icon: Icons.store,
-                color: const Color(0xFF00BCD4),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreNameScreen())),
-              ),
-              const SizedBox(height: 12),
-              _buildListCard(
-                context: context,
                 title: 'الطابعة وتصميم الملصق',
                 subtitle: 'إعدادات الاتصال بالطابعة وتخصيص الملصق',
                 icon: Icons.print,
@@ -110,7 +100,7 @@ class SettingsScreen extends StatelessWidget {
                 title: 'إدارة البيانات',
                 subtitle: 'النسخ الاحتياطي، الاستعادة، وسلة المحذوفات',
                 icon: Icons.folder,
-                color: const Color(0xFF9C27B0),
+                color: const Color(0xFF00BCD4),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DataManagementScreen())),
               ),
               const SizedBox(height: 12),

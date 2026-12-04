@@ -14,8 +14,6 @@ class CustomerOperationsScreen extends StatefulWidget {
   final String customerName;
   final bool autoOpenScanner;
   final bool hideScanner;
-  final bool canMergeFromCard;
-  final VoidCallback? onMergeRequested;
   final String? highlightedOperationId;
 
   const CustomerOperationsScreen({
@@ -24,8 +22,6 @@ class CustomerOperationsScreen extends StatefulWidget {
     required this.customerName,
     this.autoOpenScanner = false,
     this.hideScanner = false,
-    this.canMergeFromCard = false,
-    this.onMergeRequested,
     this.highlightedOperationId,
   }) : super(key: key);
 
@@ -62,16 +58,24 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     super.dispose();
   }
 
+  List<Operation> _getVisibleOps() {
+    if (widget.hideScanner) {
+      return DataService.instance
+          .getOperationsForCustomer(widget.customerId)
+          .where((o) => o.status == OperationStatus.confirmed)
+          .toList();
+    } else {
+      return DataService.instance
+          .getOperationsForCustomer(widget.customerId)
+          .where((o) => o.status == OperationStatus.unconfirmed)
+          .toList();
+    }
+  }
+
   void _scrollToHighlighted() {
     if (_highlightedOpId == null) return;
-
-    final ops = DataService.instance.getDisplayableOperationsForCustomer(widget.customerId);
-    ops.sort((a, b) {
-      int priority(OperationStatus s) => s == OperationStatus.unconfirmed ? 0 : 1;
-      final p = priority(a.status).compareTo(priority(b.status));
-      if (p != 0) return p;
-      return b.createdAt.compareTo(a.createdAt);
-    });
+    final ops = _getVisibleOps();
+    ops.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     final idx = ops.indexWhere((o) => o.id == _highlightedOpId);
     if (idx < 0 || !_scrollController.hasClients) return;
@@ -151,19 +155,25 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   String _statusLabel(OperationStatus s) {
     switch (s) {
       case OperationStatus.unconfirmed:
-        return 'غير مؤكدة';
+        return 'جديدة';
       case OperationStatus.confirmed:
-        return 'مؤكدة';
+        return 'جاهزة';
       default:
         return 'أخرى';
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // المسح (حقيقي)
-  // ═══════════════════════════════════════════════════════════
-
   Future<void> _openScanner() async {
+    final unconfirmed = DataService.instance
+        .getOperationsForCustomer(widget.customerId)
+        .where((o) => o.status == OperationStatus.unconfirmed)
+        .length;
+
+    if (unconfirmed == 0) {
+      _showSnack('تم تجهيز جميع الطلبات', _kGreen);
+      return;
+    }
+
     final serial = await Navigator.push<String>(
       context,
       MaterialPageRoute(builder: (_) => const ScannerScreen()),
@@ -181,28 +191,108 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       return;
     }
 
-    if (op.status == OperationStatus.unconfirmed) {
-      DataService.instance.confirmOperation(op.id);
-      final remaining = DataService.instance
-          .getDisplayableOperationsForCustomer(widget.customerId)
-          .where((o) => o.status == OperationStatus.unconfirmed)
-          .length;
-
-      if (remaining == 0) {
-        _showSnack('تم تأكيد جميع الطلبات بنجاح', _kGreen);
-      } else {
-        _showSnack('تم تأكيد الطلب ${op.serial}', _kGreen);
-      }
-    } else if (op.status == OperationStatus.confirmed) {
-      _showSnack('هذا الطلب مؤكد بالفعل', _kGreen);
-    } else {
+    if (op.status != OperationStatus.unconfirmed) {
       _showSnack('هذا الطلب ليس في حالة انتظار التأكيد', _kOrange);
+      return;
+    }
+
+    DataService.instance.confirmOperation(op.id);
+
+    final remaining = DataService.instance
+        .getOperationsForCustomer(widget.customerId)
+        .where((o) => o.status == OperationStatus.unconfirmed)
+        .length;
+
+    if (remaining == 0) {
+      _showCompletionDialog();
+    } else {
+      _showSnack('تم تأكيد الطلب ${op.serial}', _kGreen);
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // تعديل السعر
-  // ═══════════════════════════════════════════════════════════
+  void _showCompletionDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: kSurfaceColor,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Text(
+            'تم تجهيز الطلبات بنجاح',
+            style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
+            textAlign: TextAlign.center,
+          ),
+          content: const Text(
+            'تم تأكيد جميع طلبات هذا العميل ونقلها إلى "الطلبات الجاهزة".\n\nيمكنك عرض الوصل الآن، أو الإغلاق والمتابعة لاحقاً من "الطلبات الجاهزة".',
+            style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
+            textAlign: TextAlign.center,
+          ),
+          actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
+          actions: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (mounted) Navigator.pop(context);
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text('إغلاق', style: TextStyle(color: kTextSecondary, fontSize: 15)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Future.delayed(const Duration(milliseconds: 150), () {
+                        if (mounted) _showReceiptNow();
+                      });
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _kGreen,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      elevation: 0,
+                    ),
+                    child: const Text('عرض الوصل', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showReceiptNow() {
+    final customer = DataService.instance.getCustomerById(widget.customerId);
+    if (customer == null) return;
+    final ops = DataService.instance
+        .getOperationsForCustomer(widget.customerId)
+        .where((o) => o.status == OperationStatus.confirmed)
+        .toList();
+    if (ops.isEmpty) return;
+    final total = ops.fold<int>(0, (s, o) => s + o.amount);
+    final latest = ops.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
+
+    showDialog(
+      context: context,
+      builder: (_) => DeliveryReceiptScreen(
+        customer: customer,
+        operations: ops,
+        totalAmount: total,
+        dateTime: latest,
+      ),
+    );
+  }
 
   Future<void> _editOperationPrice(Operation op) async {
     final controller = TextEditingController(text: op.amount.toString());
@@ -254,10 +344,6 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // إعادة طباعة (مع تأكيد)
-  // ═══════════════════════════════════════════════════════════
-
   Future<void> _confirmReprintOperation(Operation op) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -294,10 +380,6 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // إلغاء التأكيد (مع تأكيد)
-  // ═══════════════════════════════════════════════════════════
-
   Future<void> _confirmUnconfirmOperation(Operation op) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -305,7 +387,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('إلغاء التأكيد', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('هل تريد إلغاء تأكيد الطلب ${op.serial} وإرجاعه إلى "غير مؤكدة"؟', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
+        content: Text('هل تريد إلغاء تأكيد الطلب ${op.serial} وإرجاعه إلى "الطلبات الجديدة"؟', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -334,10 +416,6 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       _showSnack('تم إلغاء تأكيد ${op.serial}', _kOrange);
     }
   }
-
-  // ═══════════════════════════════════════════════════════════
-  // حذف (مع تأكيد)
-  // ═══════════════════════════════════════════════════════════
 
   Future<void> _confirmDeleteOperation(Operation op) async {
     final ok = await showDialog<bool>(
@@ -385,33 +463,8 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // البتن شيت
-  // ═══════════════════════════════════════════════════════════
-
   void _showOperationOptions(Operation op) {
     final isConfirmedOp = op.status == OperationStatus.confirmed;
-    final hasMerge = widget.canMergeFromCard && widget.onMergeRequested != null;
-
-    final editPriceTile = ListTile(
-      leading: const Icon(Icons.edit_outlined, color: kPrimary),
-      title: const Text('تعديل السعر', style: TextStyle(color: kTextPrimary)),
-      onTap: () {
-        Navigator.pop(context);
-        _editOperationPrice(op);
-      },
-    );
-
-    final mergeTile = hasMerge
-        ? ListTile(
-            leading: const Icon(Icons.merge_type, color: _kOrange),
-            title: const Text('دمج', style: TextStyle(color: _kOrange, fontWeight: FontWeight.w600)),
-            onTap: () {
-              Navigator.pop(context);
-              widget.onMergeRequested!.call();
-            },
-          )
-        : null;
 
     showModalBottomSheet(
       context: context,
@@ -433,15 +486,17 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                   textDirection: TextDirection.ltr,
                 ),
                 const SizedBox(height: 12),
-                if (hasMerge) ...[
-                  mergeTile!,
-                  editPriceTile,
-                ] else ...[
-                  editPriceTile,
-                ],
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined, color: kPrimary),
+                  title: const Text('تعديل السعر', style: TextStyle(color: kTextPrimary)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _editOperationPrice(op);
+                  },
+                ),
                 if (isConfirmedOp)
                   ListTile(
-                    leading: const Icon(Icons.undo, color: _kOrange),
+                    leading: const Icon(Icons.undo, color: kPrimary),
                     title: const Text('إلغاء التأكيد', style: TextStyle(color: kTextPrimary)),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -473,63 +528,47 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // دمج البانر
-  // ═══════════════════════════════════════════════════════════
-
-  bool get _canShowMergeBanner {
-    if (widget.onMergeRequested == null) return false;
-    final hasConfirmed = DataService.instance.hasConfirmedOrders(widget.customerId);
-    if (!hasConfirmed) return false;
-    final hasUnconfirmed = DataService.instance
-        .getOperationsForCustomer(widget.customerId)
-        .any((o) => o.status == OperationStatus.unconfirmed);
-    final confirmedCardsCount = DataService.instance.getConfirmedCardsForCustomer(widget.customerId).length;
-    return hasUnconfirmed || confirmedCardsCount >= 2;
+  bool get _shouldShowBanner {
+    if (widget.hideScanner) {
+      return DataService.instance.hasUnconfirmedOrders(widget.customerId);
+    } else {
+      return DataService.instance.hasConfirmedOrders(widget.customerId);
+    }
   }
 
-  Widget _buildMergeBanner() {
+  String get _bannerText {
+    if (widget.hideScanner) {
+      return 'لدى العميل طلبات جديدة غير جاهزة. أكّدها لتُضاف إلى هذه البطاقة، وسيتحدّث الوصل تلقائياً.';
+    } else {
+      return 'لدى العميل طلبات جاهزة. أكّد هذه الطلبات لتُضاف إليها، وسيتحدّث الوصل تلقائياً.';
+    }
+  }
+
+  Color get _bannerColor => widget.hideScanner ? _kOrange : _kGreen;
+
+  Widget _buildInfoBanner() {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: _kOrange.withOpacity(0.14),
+        color: _bannerColor.withOpacity(0.14),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kOrange.withOpacity(0.4)),
+        border: Border.all(color: _bannerColor.withOpacity(0.1)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.info_outline, color: _kOrange, size: 18),
+          Icon(Icons.info_outline, color: _bannerColor, size: 18),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
-              'يمكن دمج هذه الطلبات مع بطاقات أخرى لهذا العميل.',
-              style: TextStyle(color: _kOrange, fontSize: 12),
-            ),
-          ),
-          Material(
-            color: _kOrange.withOpacity(0.22),
-            borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => widget.onMergeRequested?.call(),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  'دمج',
-                  style: TextStyle(color: _kOrange, fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-              ),
+              _bannerText,
+              style: TextStyle(color: _bannerColor, fontSize: 12, height: 1.4),
             ),
           ),
         ],
       ),
     );
   }
-
-  // ═══════════════════════════════════════════════════════════
-  // build
-  // ═══════════════════════════════════════════════════════════
 
   @override
   Widget build(BuildContext context) {
@@ -541,19 +580,19 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
           final customer = DataService.instance.getCustomerById(widget.customerId);
           if (customer == null) return const Scaffold(backgroundColor: kScaffoldBg, body: Center(child: Text('العميل غير موجود')));
 
-          final ops = DataService.instance.getDisplayableOperationsForCustomer(widget.customerId);
+          final ops = _getVisibleOps();
+          ops.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-          ops.sort((a, b) {
-            int priority(OperationStatus s) => s == OperationStatus.unconfirmed ? 0 : 1;
-            final p = priority(a.status).compareTo(priority(b.status));
-            if (p != 0) return p;
-            return b.createdAt.compareTo(a.createdAt);
-          });
-
-          final unconfirmedCount = ops.where((o) => o.status == OperationStatus.unconfirmed).length;
-          final confirmedCount = ops.where((o) => o.status == OperationStatus.confirmed).length;
+          final unconfirmedCount = DataService.instance
+              .getOperationsForCustomer(widget.customerId)
+              .where((o) => o.status == OperationStatus.unconfirmed)
+              .length;
+          final confirmedCount = DataService.instance
+              .getOperationsForCustomer(widget.customerId)
+              .where((o) => o.status == OperationStatus.confirmed)
+              .length;
           final totalAmount = ops.fold<int>(0, (sum, o) => sum + o.amount);
-          final bool canPrintReceipt = unconfirmedCount == 0 && confirmedCount > 0;
+          final bool canViewReceipt = confirmedCount > 0;
 
           return Scaffold(
             backgroundColor: kScaffoldBg,
@@ -575,7 +614,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                           ? Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                               children: [
-                                _buildStatItem('مؤكدة', '$confirmedCount', kTextPrimary),
+                                _buildStatItem('الجاهزة', '$confirmedCount', kTextPrimary),
                                 Container(width: 1, height: 30, color: Colors.white12),
                                 _buildStatItem('الإجمالي', _formatAmount(totalAmount), kTextPrimary),
                               ],
@@ -583,9 +622,9 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                           : Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                               children: [
-                                _buildStatItem('غير مؤكدة', '$unconfirmedCount', _kOrange),
+                                _buildStatItem('الجديدة', '$unconfirmedCount', _kOrange),
                                 Container(width: 1, height: 30, color: Colors.white12),
-                                _buildStatItem('مؤكدة', '$confirmedCount', _kGreen),
+                                _buildStatItem('الجاهزة', '$confirmedCount', _kGreen),
                                 Container(width: 1, height: 30, color: Colors.white12),
                                 _buildStatItem('الإجمالي', _formatAmount(totalAmount), kTextPrimary),
                               ],
@@ -607,17 +646,22 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                       ),
                     ),
                   ],
-                  if (_canShowMergeBanner) ...[
+                  if (_shouldShowBanner) ...[
                     const SizedBox(height: 10),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: _buildMergeBanner(),
+                      child: _buildInfoBanner(),
                     ),
                   ],
                   const SizedBox(height: 10),
                   Expanded(
                     child: ops.isEmpty
-                        ? const Center(child: Text('لا توجد طلبات معلّقة', style: TextStyle(color: kTextSecondary)))
+                        ? Center(
+                            child: Text(
+                              widget.hideScanner ? 'لا توجد طلبات جاهزة' : 'لا توجد طلبات جديدة',
+                              style: const TextStyle(color: kTextSecondary),
+                            ),
+                          )
                         : ListView.builder(
                             controller: _scrollController,
                             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -628,31 +672,27 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                 ],
               ),
             ),
-            bottomNavigationBar: widget.hideScanner
+            bottomNavigationBar: !widget.hideScanner
                 ? null
                 : SafeArea(
                     child: Padding(
                       padding: const EdgeInsets.all(10),
                       child: SizedBox(
                         height: 55,
-                        child: ElevatedButton.icon(
-                          onPressed: canPrintReceipt
-                              ? () => showDialog(
-                                    context: context,
-                                    builder: (_) => DeliveryReceiptScreen(
-                                      customer: customer,
-                                      operations: ops,
-                                      totalAmount: totalAmount,
-                                      dateTime: DateTime.now(),
-                                    ),
-                                  )
-                              : null,
-                          icon: Icon(Icons.print, color: canPrintReceipt ? Colors.white : Colors.white38),
-                          label: Text('وصل', style: TextStyle(color: canPrintReceipt ? Colors.white : Colors.white38, fontWeight: FontWeight.bold, fontSize: 16)),
+                        child: ElevatedButton(
+                          onPressed: canViewReceipt ? _showReceiptNow : null,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: canPrintReceipt ? _kGreen : const Color(0xFF1C2733),
+                            backgroundColor: canViewReceipt ? _kGreen : const Color(0xFF1C2733),
                             disabledBackgroundColor: const Color(0xFF1C2733),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          ),
+                          child: Text(
+                            'الوصل',
+                            style: TextStyle(
+                              color: canViewReceipt ? Colors.white : Colors.white38,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
                           ),
                         ),
                       ),

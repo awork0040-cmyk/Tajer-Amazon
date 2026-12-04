@@ -238,6 +238,12 @@ class BackupService {
           ds.getDeletedCustomers().map(_customerToJson).toList(),
       'deleted_operations':
           ds.getDeletedOperations().map(_operationToJson).toList(),
+      // تواريخ بداية مجموعات البطاقات (مستقلة عن العمليات)
+      'group_starts': ds.groupStarts
+          .map((k, v) => MapEntry(k, v.toIso8601String())),
+      // الحالات السابقة للعمليات المحذوفة (للاستعادة إلى الحالة الصحيحة)
+      'previous_statuses':
+          ds.previousStatuses.map((k, v) => MapEntry(k, v.index)),
     };
 
     final jsonStr = const JsonEncoder.withIndent('  ').convert(data);
@@ -376,6 +382,8 @@ class BackupService {
     List<Operation> deletedOperations;
     String storeName;
     String whatsappTemplate;
+    Map<String, DateTime>? groupStarts;
+    Map<String, OperationStatus>? previousStatuses;
 
     try {
       customers = (json['customers'] as List)
@@ -392,6 +400,27 @@ class BackupService {
           .toList();
       storeName = (json['store_name'] as String?) ?? '';
       whatsappTemplate = (json['whatsapp_template'] as String?) ?? '';
+
+      // حقول اختيارية: النسخ القديمة لا تحتويها (تُرحَّل عند الاستبدال)
+      final gs = json['group_starts'];
+      if (gs is Map) {
+        final gsMap = <String, DateTime>{};
+        gs.forEach((k, v) {
+          final d = _parseDt(v);
+          if (d != null) gsMap[k.toString()] = d;
+        });
+        groupStarts = gsMap;
+      }
+      final ps = json['previous_statuses'];
+      if (ps is Map) {
+        final psMap = <String, OperationStatus>{};
+        ps.forEach((k, v) {
+          if (v is int && v >= 0 && v < OperationStatus.values.length) {
+            psMap[k.toString()] = OperationStatus.values[v];
+          }
+        });
+        previousStatuses = psMap;
+      }
     } catch (_) {
       return RestoreResult.failure('بيانات الملف غير متوافقة مع هذا الإصدار');
     }
@@ -404,6 +433,8 @@ class BackupService {
       deletedOperations: deletedOperations,
       storeName: storeName,
       whatsappTemplate: whatsappTemplate,
+      groupStarts: groupStarts,
+      previousStatuses: previousStatuses,
     );
 
     if (!ok) {
@@ -421,6 +452,8 @@ class BackupService {
   // ═══════════════════════════════════════════════════════════
 
   String _p2(int n) => n.toString().padLeft(2, '0');
+
+  DateTime? _parseDt(dynamic v) => v is String ? DateTime.tryParse(v) : null;
 
   Map<String, dynamic> _customerToJson(MockCustomer c) => {
         'id': c.id,
@@ -446,6 +479,13 @@ class BackupService {
         'racks': o.racks,
         'batchIndex': o.batchIndex,
         'deletedAt': o.deletedAt?.toIso8601String(),
+        'confirmedAt': o.confirmedAt?.toIso8601String(),
+        'outForDeliveryAt': o.outForDeliveryAt?.toIso8601String(),
+        'newGroupKey': o.newGroupKey,
+        'readyGroupKey': o.readyGroupKey,
+        'deliveryGroupKey': o.deliveryGroupKey,
+        'deliveredGroupKey': o.deliveredGroupKey,
+        'deletedBatchId': o.deletedBatchId,
       };
 
   MockCustomer _customerFromJson(Map<String, dynamic> j) {
@@ -493,6 +533,14 @@ class BackupService {
       batchIndex: (j['batchIndex'] as int?) ?? 0,
       deletedAt:
           deletedAtStr != null ? DateTime.tryParse(deletedAtStr) : null,
+      // الحقول الجديدة: قيمة غائبة (نسخة قديمة) تعني null دون إفساد البيانات
+      confirmedAt: _parseDt(j['confirmedAt']),
+      outForDeliveryAt: _parseDt(j['outForDeliveryAt']),
+      newGroupKey: j['newGroupKey'] as String?,
+      readyGroupKey: j['readyGroupKey'] as String?,
+      deliveryGroupKey: j['deliveryGroupKey'] as String?,
+      deliveredGroupKey: j['deliveredGroupKey'] as String?,
+      deletedBatchId: j['deletedBatchId'] as String?,
     );
   }
 }

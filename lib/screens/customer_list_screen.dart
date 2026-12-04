@@ -83,6 +83,26 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     );
   }
 
+  Widget _buildFloatingButton({required IconData icon, required VoidCallback onTap}) {
+    return Container(
+      margin: const EdgeInsets.all(8),
+      decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 10, offset: const Offset(0, 4))]),
+      child: Material(
+        color: const Color(0xFF1C2733),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            width: 48, height: 48,
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withOpacity(0.15), width: 0.5)),
+            child: Icon(icon, color: Colors.white, size: 24),
+          ),
+        ),
+      ),
+    );
+  }
+
   String _formatAmount(int amount) {
     final s = amount.toString();
     final buffer = StringBuffer();
@@ -105,19 +125,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           centerTitle: true,
           toolbarHeight: 70,
           leadingWidth: 70,
-          leading: Center(
-            child: InkWell(
-              onTap: () => Navigator.pop(context),
-              borderRadius: BorderRadius.circular(50),
-              child: Container(
-                width: 48, height: 48,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF1C2733), border: Border.all(color: Colors.white12)),
-                child: const Icon(Icons.arrow_back, color: Colors.white),
-              ),
-            ),
-          ),
+          leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
           title: const Text('العملاء المعتمدون', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
-          actions: [IconButton(icon: const Icon(Icons.filter_list, color: kPrimary), onPressed: _showFilterSheet)],
+          actions: [IconButton(icon: Icon(Icons.filter_list, color: _filterType == 1 ? Colors.amber : kPrimary), onPressed: _showFilterSheet)],
         ),
         body: ListenableBuilder(
           listenable: DataService.instance,
@@ -155,9 +165,13 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 const SizedBox(height: 10),
                 Expanded(
                   child: customers.isEmpty
-                      ? Center(child: Text(_searchQuery.isEmpty ? 'لا يوجد عملاء بعد.' : 'لا توجد نتائج. جرّب كلمة بحث أخرى.', style: const TextStyle(color: kTextSecondary, fontSize: 14)))
+                      ? Center(child: Text(
+                          _searchQuery.isEmpty
+                              ? (_filterType == 1 ? 'لا يوجد عملاء مميزون' : 'لا يوجد عملاء بعد.')
+                              : 'لا توجد نتائج. جرّب كلمة بحث أخرى.',
+                          style: const TextStyle(color: kTextSecondary, fontSize: 14)))
                       : ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 110),
                           itemCount: customers.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 10),
                           itemBuilder: (context, index) => _buildCustomerCard(customers[index], index),
@@ -167,15 +181,35 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
             );
           },
         ),
+        floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
         floatingActionButton: Padding(
-          padding: const EdgeInsets.only(bottom: 24.0, left: 16.0),
-          child: FloatingActionButton(
-            onPressed: _openAddCustomer,
-            backgroundColor: const Color(0xFF0D47A1),
-            foregroundColor: Colors.white,
-            elevation: 0,
-            shape: const CircleBorder(),
-            child: const Icon(Icons.person_add),
+          padding: const EdgeInsets.only(bottom: 10, left: 16, right: 16),
+          child: SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: Container(
+              decoration: BoxDecoration(
+                color: kPrimaryDark,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withOpacity(0.2), width: 1),
+                boxShadow: [BoxShadow(color: kPrimaryDark.withOpacity(0.4), blurRadius: 12, offset: const Offset(0, 6))],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: _openAddCustomer,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.person_add, color: Colors.white, size: 22),
+                      SizedBox(width: 8),
+                      Text('إضافة عميل', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -183,9 +217,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   Widget _buildCustomerCard(MockCustomer customer, int index) {
-    final bgColor = customer.isVip ? Colors.amber.withOpacity(0.1) : kSurfaceColor;
-    final borderColor = customer.isVip ? Colors.amber.withOpacity(0.3) : Colors.white.withOpacity(0.05);
-    final needsPhoneAlert = (customer.primaryPhone == null || customer.primaryPhone!.isEmpty) && customer.pendingAmount >= 25000;
+    final needsPhoneAlert = (customer.primaryPhone == null || customer.primaryPhone!.isEmpty) && customer.totalAmount >= 25000;
 
     return AnimatedListItem(
       index: index,
@@ -197,9 +229,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: bgColor,
+              color: kSurfaceColor,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: borderColor),
+              border: Border.all(color: Colors.white.withOpacity(0.05)),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 10, offset: const Offset(0, 5))],
             ),
             child: Column(
@@ -211,7 +243,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       width: 50, height: 50,
                       decoration: BoxDecoration(color: kPrimary.withOpacity(0.15), shape: BoxShape.circle),
                       alignment: Alignment.center,
-                      child: Text(customer.primaryName.characters.first, style: const TextStyle(color: kPrimary, fontSize: 20, fontWeight: FontWeight.bold)),
+                      child: Text(customer.primaryName.isEmpty ? '؟' : customer.primaryName.characters.first, style: const TextStyle(color: kPrimary, fontSize: 20, fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -222,10 +254,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           if (customer.aliases.isNotEmpty)
                             Text(customer.aliases.join('، '), style: const TextStyle(color: kTextSecondary, fontSize: 12)),
                           const SizedBox(height: 4),
-                          Text('${customer.totalOps} عمليات — ${_formatAmount(customer.totalAmount)} د.ع', style: const TextStyle(color: kTextSecondary, fontSize: 13)),
+                          Text('${customer.totalOps} طلبات — ${_formatAmount(customer.totalAmount)} د.ع', style: const TextStyle(color: kTextSecondary, fontSize: 13)),
                         ],
                       ),
                     ),
+                    if (customer.isVip) ...[
+                      const SizedBox(width: 8),
+                      const Icon(Icons.star, color: Colors.amber, size: 22),
+                    ],
                   ],
                 ),
                 if (needsPhoneAlert)

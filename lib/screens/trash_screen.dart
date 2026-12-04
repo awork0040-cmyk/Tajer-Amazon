@@ -24,6 +24,7 @@ class _TrashScreenState extends State<TrashScreen> {
 
   void _autoPurgeOldOperations() {
     // حذف تلقائي للعمليات التي مرّ عليها أكثر من 30 يوماً في السلة
+    // (عمليات البطاقة المحذوفة لها وقت حذف واحد، فتنحذف كلها معاً)
     // TODO: إضافة Tombstones عند دمج Drift لمنع إعادة استخدام serial
     final now = DateTime.now();
     final oldOps = DataService.instance
@@ -208,12 +209,12 @@ class _TrashScreenState extends State<TrashScreen> {
 
   Future<void> _restoreOperation(Operation op) async {
     if (DataService.instance.getCustomerById(op.customerId) == null) {
-      _showSnack('لا يمكن استعادة العملية حتى تستعيد العميل أولاً', _orange);
+      _showSnack('لا يمكن استعادة الطلب حتى تستعيد العميل أولاً', _orange);
       return;
     }
     final confirmed = await _confirmDialog(
-      title: 'استعادة العملية',
-      message: 'هل تريد استعادة العملية ${op.serial}؟',
+      title: 'استعادة الطلب',
+      message: 'هل تريد استعادة الطلب ${op.serial}؟',
       confirmLabel: 'استعادة',
       confirmColor: _green,
     );
@@ -221,7 +222,28 @@ class _TrashScreenState extends State<TrashScreen> {
     final ok = DataService.instance.restoreOperation(op.id);
     if (!mounted) return;
     if (ok) {
-      _showSnack('تم استعادة العملية ${op.serial}', _green);
+      _showSnack('تم استعادة الطلب ${op.serial}', _green);
+    } else {
+      _showSnack('تعذّرت الاستعادة', _red);
+    }
+  }
+
+  Future<void> _restoreCard(DeletedCardData card) async {
+    if (DataService.instance.getCustomerById(card.customerId) == null) {
+      _showSnack('لا يمكن استعادة البطاقة حتى تستعيد العميل أولاً', _orange);
+      return;
+    }
+    final confirmed = await _confirmDialog(
+      title: 'استعادة البطاقة',
+      message: 'هل تريد استعادة بطاقة "${card.customerName}" كاملة (${card.ordersCount} طلبات)؟\nسترجع الطلبات لنفس حالتها السابقة.',
+      confirmLabel: 'استعادة',
+      confirmColor: _green,
+    );
+    if (!confirmed || !mounted) return;
+    final ok = DataService.instance.restoreCardBatch(card.batchId);
+    if (!mounted) return;
+    if (ok) {
+      _showSnack('تم استعادة البطاقة', _green);
     } else {
       _showSnack('تعذّرت الاستعادة', _red);
     }
@@ -243,12 +265,25 @@ class _TrashScreenState extends State<TrashScreen> {
   Future<void> _permanentlyDeleteOperation(Operation op) async {
     final confirmed = await _confirmDialog(
       title: 'حذف نهائي',
-      message: 'سيتم حذف العملية ${op.serial} نهائياً. لا يمكن التراجع.',
+      message: 'سيتم حذف الطلب ${op.serial} نهائياً. لا يمكن التراجع.',
       confirmLabel: 'حذف نهائي',
       confirmColor: _red,
     );
     if (!confirmed || !mounted) return;
     DataService.instance.permanentlyDeleteOperation(op.id);
+    if (!mounted) return;
+    _showSnack('تم الحذف النهائي', _red);
+  }
+
+  Future<void> _permanentlyDeleteCard(DeletedCardData card) async {
+    final confirmed = await _confirmDialog(
+      title: 'حذف نهائي',
+      message: 'سيتم حذف بطاقة "${card.customerName}" (${card.ordersCount} طلبات) نهائياً. لا يمكن التراجع.',
+      confirmLabel: 'حذف نهائي',
+      confirmColor: _red,
+    );
+    if (!confirmed || !mounted) return;
+    DataService.instance.permanentlyDeleteBatch(card.batchId);
     if (!mounted) return;
     _showSnack('تم الحذف النهائي', _red);
   }
@@ -342,8 +377,9 @@ class _TrashScreenState extends State<TrashScreen> {
             listenable: DataService.instance,
             builder: (context, _) {
               final deletedCustomers = DataService.instance.getDeletedCustomers();
-              final deletedOps = DataService.instance.getDeletedOperations();
-              if (deletedCustomers.isEmpty && deletedOps.isEmpty) {
+              final deletedCards = DataService.instance.getDeletedCards();
+              final deletedOps = DataService.instance.getDeletedSingleOperations();
+              if (deletedCustomers.isEmpty && deletedCards.isEmpty && deletedOps.isEmpty) {
                 return _buildEmptyState();
               }
               return ListView(
@@ -357,8 +393,16 @@ class _TrashScreenState extends State<TrashScreen> {
                     )),
                     const SizedBox(height: 8),
                   ],
+                  if (deletedCards.isNotEmpty) ...[
+                    _buildSectionHeader('البطاقات المحذوفة', deletedCards.length),
+                    ...deletedCards.map((card) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _buildDeletedCardItem(card),
+                    )),
+                    const SizedBox(height: 8),
+                  ],
                   if (deletedOps.isNotEmpty) ...[
-                    _buildSectionHeader('العمليات المحذوفة', deletedOps.length),
+                    _buildSectionHeader('الطلبات المحذوفة', deletedOps.length),
                     ...deletedOps.map((op) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _buildOperationCard(op),
@@ -443,6 +487,48 @@ class _TrashScreenState extends State<TrashScreen> {
               Expanded(child: _buildActionButton(label: 'استعادة', color: _green, icon: Icons.restore, onTap: () => _restoreCustomer(c))),
               const SizedBox(width: 8),
               Expanded(child: _buildActionButton(label: 'حذف نهائي', color: _red, icon: Icons.delete_forever, onTap: () => _permanentlyDeleteCustomer(c))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeletedCardItem(DeletedCardData card) {
+    final daysLeft = _daysRemaining(card.deletedAt);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: _neumorphicDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(card.customerName, style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text('${_formatAmount(card.totalAmount)} د.ع', style: const TextStyle(color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 8),
+              Text('|', style: TextStyle(color: kTextSecondary.withOpacity(0.5), fontSize: 12)),
+              const SizedBox(width: 8),
+              Text('${card.ordersCount} طلبات', style: const TextStyle(color: kTextSecondary, fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(Icons.access_time, color: _orange, size: 14),
+              const SizedBox(width: 4),
+              Text('تاريخ الحذف: ${_formatDate(card.deletedAt)}', style: const TextStyle(color: kTextSecondary, fontSize: 12)),
+              const Spacer(),
+              Text(_remainingText(daysLeft), style: const TextStyle(color: _orange, fontSize: 12, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: _buildActionButton(label: 'استعادة', color: _green, icon: Icons.restore, onTap: () => _restoreCard(card))),
+              const SizedBox(width: 8),
+              Expanded(child: _buildActionButton(label: 'حذف نهائي', color: _red, icon: Icons.delete_forever, onTap: () => _permanentlyDeleteCard(card))),
             ],
           ),
         ],

@@ -73,14 +73,8 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         }
       }
 
-      _suggestions = DataService.instance.customers.where((c) {
-        final normPrimary = _normalizeArabic(c.primaryName);
-        if (normPrimary.startsWith(normalizedQuery)) return true;
-        for (var alias in c.aliases) {
-          if (_normalizeArabic(alias).startsWith(normalizedQuery)) return true;
-        }
-        return false;
-      }).toList();
+      // نفس البحث الموحد (الاسم الأساسي ثم الكنية، الأحدث استخداماً أولاً) بدون البحث بالرقم
+      _suggestions = DataService.instance.searchCustomersByRecency(trimmed, includePhone: false);
 
       _showSuggestions = true;
     });
@@ -107,7 +101,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     setState(() {
       if (_amount == '0') {
         _amount = digit;
-      } else if (_amount.length < 12) {
+      } else if (_amount.length < 8) {
         _amount = '$_amount$digit';
       }
     });
@@ -116,7 +110,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   void _onTripleZero() {
     setState(() {
       if (_amount == '0') return;
-      if (_amount.length + 3 <= 12) _amount = '${_amount}000';
+      if (_amount.length + 3 <= 8) _amount = '${_amount}000';
     });
   }
 
@@ -151,6 +145,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       context,
       MaterialPageRoute(builder: (_) => const CustomerSelectionScreen()),
     );
+    if (!mounted) return;
     if (result != null && result.id.isNotEmpty) {
       final found = DataService.instance.getCustomerById(result.id);
       if (found != null) {
@@ -200,7 +195,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('تأكيد الهدية', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: const Text('سيتم تصفير المبلغ وحفظ العملية كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
+        content: const Text('سيتم تصفير المبلغ وحفظ الطلب كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -244,6 +239,11 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     if (!_canSave) return;
     setState(() => _isSaving = true);
 
+    // نحفظ الاسم والمبلغ قبل المسح حتى تظهر في رسالة التأكيد
+    final savedName = _exactMatchCustomer!.primaryName;
+    final savedAmountText = _formattedAmount();
+    final savedIsGift = _isGift;
+
     final amountValue = int.tryParse(_amount) ?? 0;
     DataService.instance.addOperation(
       customerId: _exactMatchCustomer!.id,
@@ -262,7 +262,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('تم الحفظ بنجاح'),
+        content: Text(savedIsGift ? 'تم حفظ هدية لـ $savedName' : 'تم حفظ طلب $savedName — $savedAmountText د.ع'),
         backgroundColor: const Color(0xFF3FB950),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 1),
@@ -411,7 +411,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       toolbarHeight: 70,
       leadingWidth: 70,
       leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
-      title: const Text('البيع السريع', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+      title: const Text('البيع المباشر', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
     );
   }
 
@@ -425,18 +425,22 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         children: [
           const Text('المبلغ الإجمالي', style: TextStyle(color: kTextSecondary, fontSize: 13)),
           const SizedBox(height: kSpacingInner),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(_formattedAmount(), style: const TextStyle(color: kTextPrimary, fontSize: 40, fontWeight: FontWeight.bold)),
-              const SizedBox(width: kIconGap),
-              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('د.ع', style: TextStyle(color: kTextSecondary, fontSize: 15))),
-              if (_isGift) ...[
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(_formattedAmount(), style: const TextStyle(color: kTextPrimary, fontSize: 40, fontWeight: FontWeight.bold)),
                 const SizedBox(width: kIconGap),
-                const Icon(Icons.card_giftcard, color: Colors.amber, size: 20),
+                const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('د.ع', style: TextStyle(color: kTextSecondary, fontSize: 15))),
+                if (_isGift) ...[
+                  const SizedBox(width: kIconGap),
+                  const Icon(Icons.card_giftcard, color: Colors.amber, size: 20),
+                ],
               ],
-            ],
+            ),
           ),
         ],
       ),
@@ -477,7 +481,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
             ),
           ),
         ),
-        if (_nameController.text.isNotEmpty && _exactMatchCustomer == null)
+        if (_nameController.text.isNotEmpty && _exactMatchCustomer == null && _suggestions.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6, right: 8),
             child: Text('الاسم غير موجود. اختر عميلاً أو أضف عميلاً جديداً.', style: TextStyle(color: Colors.red.shade400, fontSize: 12)),
@@ -491,7 +495,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       children: [
         Expanded(child: _actionButton(icon: Icons.group, label: 'اختيار عميل', onTap: _openCustomerSelection)),
         const SizedBox(width: kSpacingInner),
-        Expanded(child: _actionButton(icon: Icons.list, label: 'العمليات', onTap: _openRecentOperations)),
+        Expanded(child: _actionButton(icon: Icons.list, label: 'الطلبات', onTap: _openRecentOperations)),
       ],
     );
   }

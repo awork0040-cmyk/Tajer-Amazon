@@ -52,8 +52,8 @@ class HomeScreen extends StatelessWidget {
               children: [
                 _buildListCard(
                   context: context,
-                  title: 'البيع السريع',
                   subtitle: 'تسجيل عمليات البيع والطباعة الفورية',
+                  title: 'البيع المباشر',
                   icon: Icons.point_of_sale,
                   color: const Color(0xFF4CAF50),
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QuickSaleScreen())),
@@ -80,7 +80,7 @@ class HomeScreen extends StatelessWidget {
                 _buildListCard(
                   context: context,
                   title: 'عارض QR',
-                  subtitle: 'مسح الملصقات لمعرفة تفاصيل العملية',
+                  subtitle: 'مسح الملصقات لمعرفة تفاصيل الطلبات',
                   icon: Icons.qr_code_2,
                   color: const Color(0xFF673AB7),
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QrDisplayScreen())),

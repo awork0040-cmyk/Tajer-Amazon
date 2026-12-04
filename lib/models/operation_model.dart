@@ -20,6 +20,23 @@ class Operation {
   final int batchIndex;
   final DateTime? deletedAt;
 
+  /// وقت انتقال الطلب إلى حالة "جاهز" (confirmed).
+  final DateTime? confirmedAt;
+
+  /// وقت تسليم الطلب للسائق (outForDelivery).
+  final DateTime? outForDeliveryAt;
+
+  /// مفاتيح مجموعات البطاقات لكل مرحلة. تاريخ بداية كل مجموعة
+  /// محفوظ بشكل مستقل في DataService (groupStarts) وليس مشتقاً من العمليات.
+  final String? newGroupKey;
+  final String? readyGroupKey;
+  final String? deliveryGroupKey;
+  final String? deliveredGroupKey;
+
+  /// معرّف "حذف بطاقة": الطلبات المحذوفة معاً كبطاقة واحدة تشترك فيه،
+  /// فتظهر بالسلة عنصراً واحداً وتُستعاد كلها معاً. null = حذف طلب مفرد.
+  final String? deletedBatchId;
+
   const Operation({
     required this.id,
     required this.serial,
@@ -33,6 +50,13 @@ class Operation {
     this.racks = const [],
     this.batchIndex = 0,
     this.deletedAt,
+    this.confirmedAt,
+    this.outForDeliveryAt,
+    this.newGroupKey,
+    this.readyGroupKey,
+    this.deliveryGroupKey,
+    this.deliveredGroupKey,
+    this.deletedBatchId,
   });
 
   Operation copyWith({
@@ -48,6 +72,15 @@ class Operation {
     List<String>? racks,
     int? batchIndex,
     DateTime? deletedAt,
+    DateTime? confirmedAt,
+    DateTime? outForDeliveryAt,
+    String? newGroupKey,
+    String? readyGroupKey,
+    String? deliveryGroupKey,
+    String? deliveredGroupKey,
+    bool clearDeletedAt = false,
+    String? deletedBatchId,
+    bool clearDeletedBatchId = false,
   }) {
     return Operation(
       id: id ?? this.id,
@@ -61,7 +94,14 @@ class Operation {
       deliveredAt: deliveredAt ?? this.deliveredAt,
       racks: racks ?? this.racks,
       batchIndex: batchIndex ?? this.batchIndex,
-      deletedAt: deletedAt ?? this.deletedAt,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+      confirmedAt: confirmedAt ?? this.confirmedAt,
+      outForDeliveryAt: outForDeliveryAt ?? this.outForDeliveryAt,
+      newGroupKey: newGroupKey ?? this.newGroupKey,
+      readyGroupKey: readyGroupKey ?? this.readyGroupKey,
+      deliveryGroupKey: deliveryGroupKey ?? this.deliveryGroupKey,
+      deliveredGroupKey: deliveredGroupKey ?? this.deliveredGroupKey,
+      deletedBatchId: clearDeletedBatchId ? null : (deletedBatchId ?? this.deletedBatchId),
     );
   }
 }

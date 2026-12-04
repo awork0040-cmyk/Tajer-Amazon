@@ -18,6 +18,7 @@ class SortingScreen extends StatefulWidget {
 
 class _SortingScreenState extends State<SortingScreen> {
   int _currentBatch = 0;
+  final ScrollController _tabsController = ScrollController();
 
   @override
   void initState() {
@@ -26,6 +27,12 @@ class _SortingScreenState extends State<SortingScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       DataService.instance.autoAssignUnassigned();
     });
+  }
+
+  @override
+  void dispose() {
+    _tabsController.dispose();
+    super.dispose();
   }
 
   BoxDecoration _neumorphicDecoration({Color? color, double radius = 16}) {
@@ -601,66 +608,95 @@ class _SortingScreenState extends State<SortingScreen> {
     );
   }
 
+  /// يحرّك شريط الوجبات حتى يظهر التبويب المضغوط بالنص قدر الإمكان.
+  void _scrollTabIntoView(int idx, double tabWidth, double viewportWidth) {
+    if (idx < 0 || !_tabsController.hasClients) return;
+    final double maxExtent = _tabsController.position.maxScrollExtent;
+    final double target =
+        (idx * tabWidth - (viewportWidth - tabWidth) / 2).clamp(0.0, maxExtent).toDouble();
+    _tabsController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
   Widget _buildSlidingTabsBar(List<int> batchIds, int effectiveBatch) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final double w = constraints.maxWidth;
         final int count = batchIds.length;
         if (count == 0) return const SizedBox.shrink();
-        final double tabWidth = w / count;
+
+        // الوجبات القليلة تتوزع على العرض كله، والكثيرة تأخذ عرضاً ثابتاً والشريط ينسحب.
+        const double minTabWidth = 112;
+        final double contentWidth = (count * minTabWidth) > w ? count * minTabWidth : w;
+        final double tabWidth = contentWidth / count;
         final double indicatorWidth = tabWidth - 8;
         final int activeIdx = batchIds.indexOf(effectiveBatch);
-        final double leftPos = (activeIdx >= 0 ? activeIdx * tabWidth : 0) + 4;
+        // التبويبات مرتبة من اليمين، فالخلفية تُحسب من اليمين أيضاً
+        final double rightPos = (activeIdx >= 0 ? activeIdx * tabWidth : 0) + 4;
 
         return Container(
           height: 52,
+          clipBehavior: Clip.antiAlias,
           decoration: _neumorphicDecoration(radius: 12),
-          child: Stack(
-            children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 350),
-                curve: Curves.easeInOutCubic,
-                left: leftPos, top: 4, bottom: 4, width: indicatorWidth,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 350),
-                  curve: Curves.easeInOutCubic,
-                  decoration: BoxDecoration(
-                    color: kPrimary.withOpacity(0.18),
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [BoxShadow(color: kPrimary.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 2))],
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: Row(
-                  children: batchIds.map((bId) {
-                    final isActive = bId == effectiveBatch;
-                    return Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          if (_currentBatch != bId) {
-                            setState(() => _currentBatch = bId);
-                          }
-                        },
-                        child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                            style: TextStyle(
-                              color: isActive ? kPrimary : kTextSecondary,
-                              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-                              fontSize: 13,
-                            ),
-                            child: Text(_batchLabel(bId), maxLines: 1, overflow: TextOverflow.ellipsis),
-                          ),
-                        ),
+          child: SingleChildScrollView(
+            controller: _tabsController,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: SizedBox(
+              width: contentWidth,
+              height: 52,
+              child: Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 350),
+                    curve: Curves.easeInOutCubic,
+                    right: rightPos, top: 4, bottom: 4, width: indicatorWidth,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 350),
+                      curve: Curves.easeInOutCubic,
+                      decoration: BoxDecoration(
+                        color: kPrimary.withOpacity(0.30),
+                        borderRadius: BorderRadius.circular(8),
+                        boxShadow: [BoxShadow(color: kPrimary.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 2))],
                       ),
-                    );
-                  }).toList(),
-                ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Row(
+                      children: batchIds.map((bId) {
+                        final isActive = bId == effectiveBatch;
+                        return Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              if (_currentBatch != bId) {
+                                setState(() => _currentBatch = bId);
+                              }
+                              _scrollTabIntoView(batchIds.indexOf(bId), tabWidth, w);
+                            },
+                            child: Center(
+                              child: AnimatedDefaultTextStyle(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Curves.easeInOut,
+                                style: TextStyle(
+                                  color: isActive ? const Color(0xFFE0F7FA) : kTextSecondary,
+                                  fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                                  fontSize: 13,
+                                ),
+                                child: Text(_batchLabel(bId), maxLines: 1, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -818,7 +854,7 @@ class _SortingScreenState extends State<SortingScreen> {
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
               onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => SortDistributionScreen(customerId: c.id))),
+                MaterialPageRoute(builder: (_) => SortDistributionScreen(customerId: c.id, initialBatchId: effectiveBatch))),
               onLongPress: () => _onLongPressCustomer(c),
               child: Container(
                 padding: const EdgeInsets.all(12),
@@ -861,16 +897,6 @@ class _SortingScreenState extends State<SortingScreen> {
                                 fontWeight: FontWeight.bold, fontSize: 13,
                               ),
                               textAlign: TextAlign.left, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          ),
-                          const SizedBox(width: 10),
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: kPrimary.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: kPrimary.withOpacity(0.3), width: 1),
-                            ),
-                            child: const Icon(Icons.edit, color: kPrimary, size: 18),
                           ),
                         ],
                       ),

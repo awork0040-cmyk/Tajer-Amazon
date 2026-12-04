@@ -7,6 +7,7 @@ import 'customer_operations_screen.dart' as cust_ops;
 import 'customer_profile_screen.dart';
 import 'delivery_receipt_screen.dart';
 import 'scanner_screen.dart';
+import 'trash_screen.dart';
 
 const Color kOrange = Color(0xFFF0883E);
 const Color kGreen = Color(0xFF3FB950);
@@ -48,7 +49,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  Widget _buildFloatingButton({required IconData icon, required VoidCallback onTap}) {
+  Widget _buildFloatingButton({required IconData icon, required VoidCallback onTap, double borderOpacity = 0.15}) {
     return Container(
       margin: const EdgeInsets.all(8),
       decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 10, offset: const Offset(0, 4))]),
@@ -60,11 +61,62 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           onTap: onTap,
           child: Container(
             width: 48, height: 48,
-            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withOpacity(0.15), width: 1.5)),
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withOpacity(borderOpacity), width: 1.5)),
             child: Icon(icon, color: Colors.white, size: 24),
           ),
         ),
       ),
+    );
+  }
+
+  /// زر سلة المحذوفات (الزاوية اليسرى بالشريط العلوي) مع رقم أحمر صغير
+  /// بعدد العناصر المحذوفة، يختفي لما تكون السلة فارغة.
+  Widget _buildTrashButton() {
+    return ListenableBuilder(
+      listenable: DataService.instance,
+      builder: (context, _) {
+        final count = DataService.instance.deletedTrashCount;
+        return SizedBox(
+          width: 70,
+          child: Center(
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _buildFloatingButton(
+                  icon: Icons.delete_outline,
+                  borderOpacity: 0.02,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const TrashScreen()),
+                    );
+                  },
+                ),
+                if (count > 0)
+                  Positioned(
+                    top: 5,
+                    right: 3,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 18),
+                      height: 18,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF3B1D22),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: kDanger.withOpacity(0.15), width: 1),
+                      ),
+                      child: Text(
+                        count > 99 ? '99+' : '$count',
+                        style: const TextStyle(color: Color(0xFFFF9A97), fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -100,10 +152,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     ));
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // البحث بالسكنر
-  // ═══════════════════════════════════════════════════════════
-
   Future<void> _openScannerForSearch() async {
     final serial = await Navigator.push<String>(
       context,
@@ -122,7 +170,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       return;
     }
 
-    // غير مؤكدة أو مؤكدة → فتح بطاقة العميل مع تمييز العملية
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -130,7 +177,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           customerId: info.customerId,
           customerName: info.customerName,
           highlightedOperationId: info.operation.id,
-          hideScanner: false,
+          hideScanner: info.isConfirmed,
         ),
       ),
     );
@@ -138,17 +185,18 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
 
   void _showDeliveryWarning(OperationCardInfo info) {
     final isDelivered = info.isDelivered;
+    final targetStatus = isDelivered ? OperationStatus.delivered : OperationStatus.outForDelivery;
+    // بطاقة المرحلة الصحيحة للطلب الممسوح (مجموعته)، وليس كل طلبات العميل
+    final groupKey = DataService.instance.getStageGroupKey(info.operation);
     final custOps = DataService.instance.getOperationsForCustomer(info.customerId);
-    final List<Operation> targetOps = isDelivered
-        ? custOps.where((o) => o.status == OperationStatus.delivered).toList()
-        : custOps.where((o) => o.status == OperationStatus.outForDelivery).toList();
+    final List<Operation> targetOps = custOps
+        .where((o) =>
+            o.status == targetStatus &&
+            (groupKey == null || DataService.instance.getStageGroupKey(o) == groupKey))
+        .toList();
 
-    DateTime? date;
-    if (targetOps.isNotEmpty) {
-      date = isDelivered
-          ? targetOps.map((o) => o.deliveredAt ?? o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b)
-          : targetOps.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
-    }
+    // تاريخ بداية البطاقة في مرحلة التوصيل (ثابت)، وليس أحدث createdAt أو deliveredAt
+    final DateTime? date = DataService.instance.getStageStartForOperation(info.operation);
 
     final totalAmount = targetOps.fold<int>(0, (s, o) => s + o.amount);
     final dateStr = date != null ? _formatDate(date) : '—';
@@ -176,7 +224,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 14),
-              // معاينة البطاقة
               InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () {
@@ -185,6 +232,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                     info.customerId,
                     info.customerName,
                     isDeliveredTab: isDelivered,
+                    groupKey: groupKey,
                   );
                 },
                 child: Container(
@@ -239,10 +287,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // الوصل
-  // ═══════════════════════════════════════════════════════════
-
   void _showReceiptDialog(String customerId, String customerName, List<Operation> ops) {
     final customer = DataService.instance.getCustomerById(customerId);
     if (customer == null || ops.isEmpty) return;
@@ -260,11 +304,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // الشاشة الكاملة للتوصيل
-  // ═══════════════════════════════════════════════════════════
-
-  void _openFullDeliveryScreen(String customerId, String customerName, {required bool isDeliveredTab}) {
+  void _openFullDeliveryScreen(String customerId, String customerName, {required bool isDeliveredTab, String? groupKey}) {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -275,6 +315,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           formatAmount: _formatAmount,
           formatDate: _formatDate,
           onCancelOrder: _onCancelSingleOrder,
+          groupKey: groupKey,
         ),
       ),
     );
@@ -326,10 +367,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // تسليم للسائق (مع تأكيد)
-  // ═══════════════════════════════════════════════════════════
-
   void _onDeliverToDriver(String customerId, String customerName, {List<Operation>? targetOps}) {
     final confirmedOps = targetOps ??
         DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.confirmed).toList();
@@ -366,9 +403,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               Expanded(
                 child: ElevatedButton(
                   onPressed: () {
-                    for (final op in confirmedOps) {
-                      DataService.instance.updateOperationStatus(op.id, OperationStatus.outForDelivery);
-                    }
+                    // تسليم المجموعة كلها بوقت بداية موحّد
+                    DataService.instance.deliverOperationsToDriver(
+                      confirmedOps.map((o) => o.id).toList(),
+                    );
                     Navigator.pop(ctx);
                     _showSnack('تم التسليم للسائق', kSilver);
                   },
@@ -388,12 +426,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // تم التوصيل (مع تأكيد)
-  // ═══════════════════════════════════════════════════════════
-
-  void _onMarkAsDelivered(String customerId, String customerName) {
-    final ops = DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
+  void _onMarkAsDelivered(String customerId, String customerName, {List<Operation>? targetOps}) {
+    final ops = targetOps ??
+        DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
     if (ops.isEmpty) return;
 
     showDialog(
@@ -425,9 +460,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               Expanded(
                 child: ElevatedButton(
                   onPressed: () {
-                    for (final op in ops) {
-                      DataService.instance.updateOperationStatus(op.id, OperationStatus.delivered);
-                    }
+                    // وقت إتمام التوصيل موحّد لكل المجموعة
+                    DataService.instance.markOperationsDelivered(
+                      ops.map((o) => o.id).toList(),
+                    );
                     Navigator.pop(ctx);
                     _showSnack('تم التوصيل بنجاح', kGreen);
                   },
@@ -447,12 +483,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // إلغاء الطلب (كل الطلبات)
-  // ═══════════════════════════════════════════════════════════
-
-  void _onCancelOrder(String customerId) {
-    final ops = DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
+  void _onCancelOrder(String customerId, {List<Operation>? targetOps}) {
+    final ops = targetOps ??
+        DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
     if (ops.isEmpty) return;
     showDialog(
       context: context,
@@ -479,9 +512,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               Expanded(
                 child: ElevatedButton(
                   onPressed: () {
-                    for (final op in ops) {
-                      DataService.instance.cancelDeliveryOrder(op.id);
-                    }
+                    // إلغاء بطاقة التوصيل: تُحذف كبطاقة واحدة وتظهر بالسلة عنصراً واحداً
+                    DataService.instance.deleteOperationsAsCard(ops.map((o) => o.id).toList());
                     Navigator.pop(ctx);
                     _showSnack('تم نقل الطلبات لسلة المحذوفات', kDanger);
                   },
@@ -500,93 +532,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       ),
     );
   }
-
-  // ═══════════════════════════════════════════════════════════
-  // دمج البطاقات (اختيار متعدد)
-  // ═══════════════════════════════════════════════════════════
-
-  Future<void> _onMergeTap(String customerId, String customerName, {String? excludeBatchKey}) async {
-    // جمع كل البطاقات المتاحة للعميل
-    final confirmedCards = DataService.instance.getConfirmedCardsForCustomer(customerId);
-    final unconfirmedOps = DataService.instance
-        .getOperationsForCustomer(customerId)
-        .where((o) => o.status == OperationStatus.unconfirmed)
-        .toList();
-
-    final options = <_MergeCardOption>[];
-
-    for (final card in confirmedCards) {
-      options.add(_MergeCardOption(
-        batchKey: card.batchKey,
-        isConfirmed: true,
-        customerName: card.customerName,
-        ordersCount: card.ordersCount,
-        totalAmount: card.totalAmount,
-        date: card.date,
-      ));
-    }
-
-    if (unconfirmedOps.isNotEmpty) {
-      final totalAmount = unconfirmedOps.fold<int>(0, (s, o) => s + o.amount);
-      final firstDate = unconfirmedOps.map((o) => o.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
-      options.add(_MergeCardOption(
-        batchKey: '_unconfirmed_',
-        isConfirmed: false,
-        customerName: customerName,
-        ordersCount: unconfirmedOps.length,
-        totalAmount: totalAmount,
-        date: firstDate,
-      ));
-    }
-
-    if (options.length < 2) return;
-
-    // البطاقة الأساسية: التي ضغط عليها المستخدم
-    final primaryKey = excludeBatchKey;
-    final primaryOption = primaryKey != null
-        ? options.firstWhere((o) => o.batchKey == primaryKey, orElse: () => options.first)
-        : null;
-
-    final result = await showDialog<_MergeSelectionResult>(
-      context: context,
-      builder: (ctx) => _MergeSelectionDialog(
-        customerName: customerName,
-        options: options,
-        primaryBatchKey: primaryOption?.batchKey,
-        formatAmount: _formatAmount,
-        formatDate: _formatDate,
-      ),
-    );
-
-    if (result == null || result.selectedKeys.isEmpty) return;
-
-    // تحديد البطاقة الأساسية (الأولى إن لم تُحدد)
-    final primary = primaryOption ?? options.firstWhere((o) => result.selectedKeys.contains(o.batchKey));
-    final others = result.selectedKeys.where((k) => k != primary.batchKey).toList();
-
-    // إذا كان ضمن المحدد أي بطاقة غير مؤكدة → كل شيء يرجع لغير مؤكد
-    final hasUnconfirmedSelected = result.selectedKeys.any((k) {
-      final opt = options.firstWhere((o) => o.batchKey == k);
-      return !opt.isConfirmed;
-    });
-
-    if (hasUnconfirmedSelected) {
-      // إرجاع البطاقات المؤكدة المحددة إلى غير مؤكدة
-      for (final key in result.selectedKeys) {
-        if (key == '_unconfirmed_') continue;
-        DataService.instance.mergeSpecificConfirmedBatch(customerId, key);
-      }
-      _showSnack('تم الدمج وإرجاعها لغير مؤكدة', kOrange);
-    } else {
-      // الكل مؤكد → دمج في البطاقة الأساسية
-      DataService.instance.mergeConfirmedCardsInto(customerId, primary.batchKey, others);
-      _showSnack('تم دمج البطاقات', kGreen);
-    }
-  }
-
-  // ═══════════════════════════════════════════════════════════
-  // حذف بطاقة
-  // ═══════════════════════════════════════════════════════════
 
   void _confirmDeleteCustomerCard(String customerId, String customerName, List<Operation> ops) {
     showDialog(
@@ -615,9 +560,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 child: ElevatedButton(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    for (final op in ops) {
-                      DataService.instance.deleteOperation(op.id);
-                    }
+                    // حذف البطاقة كاملة: تظهر بالسلة عنصراً واحداً وتُستعاد كلها معاً
+                    DataService.instance.deleteOperationsAsCard(ops.map((o) => o.id).toList());
                     _showSnack('تم نقل الطلبات إلى سلة المحذوفات', kDanger);
                   },
                   style: ElevatedButton.styleFrom(backgroundColor: kDanger),
@@ -631,17 +575,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // البتن شيت
-  // ═══════════════════════════════════════════════════════════
-
   void _showCardLongPressSheet({
     required String customerId,
     required String customerName,
     required List<Operation> cardOps,
-    required bool canMerge,
-    String? excludeBatchKey,
-    bool showMerge = true,
     bool showDelete = true,
   }) {
     showModalBottomSheet(
@@ -660,15 +597,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 const SizedBox(height: 14),
                 Text(customerName, style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.w400)),
                 const SizedBox(height: 8),
-                if (showMerge && canMerge)
-                  ListTile(
-                    leading: const Icon(Icons.merge_type, color: kOrange),
-                    title: const Text('دمج', style: TextStyle(color: kOrange, fontWeight: FontWeight.w600)),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _onMergeTap(customerId, customerName, excludeBatchKey: excludeBatchKey);
-                    },
-                  ),
                 ListTile(
                   leading: const Icon(Icons.person_outline, color: kPrimary),
                   title: const Text('ملف العميل', style: TextStyle(color: kTextPrimary)),
@@ -698,16 +626,17 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // رأس البطاقة
-  // ═══════════════════════════════════════════════════════════
-
+  /// [alertColor] غير null يعني وجود تنبيه: تُعرض علامة صغيرة بجانب اسم العميل،
+  /// والنص الكامل للتنبيه يظهر داخل البطاقة بعد فتحها (شاشة طلبات العميل).
   Widget _buildCardHeader({
     required String customerName,
     required int ordersCount,
     required int totalAmount,
     required Color accentColor,
     DateTime? date,
+    Color? alertColor,
+    IconData? alertIcon,
+    int alertCount = 0,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -716,7 +645,21 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(customerName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(customerName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                  ),
+                  if (alertColor != null) ...[
+                    const SizedBox(width: 8),
+                    _buildAlertBadge(
+                      color: alertColor,
+                      icon: alertIcon ?? Icons.info_outline,
+                      count: alertCount,
+                    ),
+                  ],
+                ],
+              ),
               const SizedBox(height: 6),
               Text('${_formatAmount(totalAmount)} د.ع — $ordersCount طلبات', style: TextStyle(color: accentColor, fontSize: 13, fontWeight: FontWeight.w600)),
             ],
@@ -733,48 +676,37 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  Widget _buildMergeActionBanner({
-    required Color color,
-    required VoidCallback onTap,
-  }) {
+  int _countOps(String customerId, OperationStatus status) {
+    return DataService.instance
+        .getOperationsForCustomer(customerId)
+        .where((o) => o.status == status)
+        .length;
+  }
+
+  /// شارة بنفس أسلوب شارات الحالة في التطبيق: خلفية شفافة وإطار رفيع وحواف مدورة.
+  Widget _buildAlertBadge({required Color color, required IconData icon, required int count}) {
     return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.14),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.4)),
+        color: color.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withOpacity(0.3)),
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.info_outline, color: color, size: 16),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text('لديه طلبات مؤكدة سابقة.', style: TextStyle(color: color, fontSize: 11)),
-          ),
-          Material(
-            color: color.withOpacity(0.22),
-            borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  'دمج',
-                  style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-              ),
+          Icon(icon, color: color, size: 12),
+          if (count > 0) ...[
+            const SizedBox(width: 4),
+            Text(
+              '$count',
+              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.bold),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
-
-  // ═══════════════════════════════════════════════════════════
-  // build
-  // ═══════════════════════════════════════════════════════════
 
   @override
   Widget build(BuildContext context) {
@@ -787,6 +719,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           elevation: 0, centerTitle: true, toolbarHeight: 70, leadingWidth: 70,
           leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
           title: const Text('إدارة الطلبات', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+          actions: [_buildTrashButton()],
         ),
         body: ListenableBuilder(
           listenable: DataService.instance,
@@ -857,10 +790,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // شريط البحث + زر المسح (نصفين)
-  // ═══════════════════════════════════════════════════════════
-
   Widget _buildSearchBar() {
     final showScan = _currentTab != 2;
     return Container(
@@ -920,12 +849,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // التبويبات
-  // ═══════════════════════════════════════════════════════════
-
   Widget _buildMainTabs() {
-    const titles = ['غير مؤكدة', 'مؤكدة', 'حالة التوصيل'];
+    const titles = ['الطلبات الجديدة', 'الطلبات الجاهزة', 'حالة التوصيل'];
     const colors = [kOrange, kGreen, kSilver];
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -973,7 +898,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                             duration: const Duration(milliseconds: 350),
                             curve: Curves.easeInOutCubic,
                             style: TextStyle(
-                              color: isActive ? colors[i].withOpacity(0.76) : kTextSecondary.withOpacity(0.72),
+                              color: isActive ? colors[i] : kTextSecondary.withOpacity(0.72),
                               fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
                               fontSize: 13,
                             ),
@@ -1051,7 +976,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
             duration: const Duration(milliseconds: 350),
             curve: Curves.easeInOutCubic,
             style: TextStyle(
-              color: Colors.white.withOpacity(isActive ? 0.76 : 0.68),
+              color: isActive ? kSilver : Colors.white.withOpacity(0.68),
               fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
               fontSize: 13,
             ),
@@ -1080,9 +1005,13 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     return map;
   }
 
-  // ═══════════════════════════════════════════════════════════
-  // القوائم
-  // ═══════════════════════════════════════════════════════════
+  /// تاريخ بداية البطاقة: يُقرأ من تاريخ المجموعة المحفوظ. الاحتياط فقط
+  /// لبيانات لم تُرحَّل (لا يحدث عملياً بعد التهيئة/الاستعادة).
+  DateTime _groupStartFor(String groupKey, List<Operation> ops) {
+    final stored = DataService.instance.getGroupStart(groupKey);
+    if (stored != null) return stored;
+    return ops.map((o) => o.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
+  }
 
   Widget _buildOrdersList(
     Map<String, List<Operation>> grouped, {
@@ -1093,7 +1022,11 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (grouped.isEmpty) {
       return Center(
         child: Text(
-          isConfirmed ? 'لا توجد طلبات مؤكدة' : isDelivery ? 'لا توجد طلبات جاري توصيلها' : 'لا توجد طلبات',
+          isConfirmed
+              ? 'لا توجد طلبات جاهزة'
+              : isDelivery
+                  ? 'لا توجد طلبات جاري توصيلها'
+                  : 'لا توجد طلبات جديدة',
           style: const TextStyle(color: kTextSecondary, fontSize: 14),
         ),
       );
@@ -1111,12 +1044,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         itemCount: confirmedCards.length,
         itemBuilder: (context, index) {
           final card = confirmedCards[index];
-          final allConfirmedCount = DataService.instance.getConfirmedCardsForCustomer(card.customerId).length;
-          final hasUnconfirmedNew = DataService.instance
-              .getOperationsForCustomer(card.customerId)
-              .any((o) => o.status == OperationStatus.unconfirmed);
-          final hasOtherConfirmed = allConfirmedCount > 1;
-          final showAlertBanner = hasUnconfirmedNew || hasOtherConfirmed;
+          final hasUnconfirmed = DataService.instance.hasUnconfirmedOrders(card.customerId);
 
           return AnimatedListItem(
             key: ValueKey('confirmed_${card.batchKey}'),
@@ -1135,8 +1063,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                           customerId: card.customerId,
                           customerName: card.customerName,
                           hideScanner: true,
-                          canMergeFromCard: showAlertBanner,
-                          onMergeRequested: () => _onMergeTap(card.customerId, card.customerName, excludeBatchKey: card.batchKey),
                         ),
                       ),
                     );
@@ -1145,8 +1071,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                     customerId: card.customerId,
                     customerName: card.customerName,
                     cardOps: card.operations,
-                    canMerge: showAlertBanner,
-                    excludeBatchKey: card.batchKey,
                   ),
                   child: Container(
                     decoration: _neumorphicDecoration(),
@@ -1165,12 +1089,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 totalAmount: card.totalAmount,
                                 accentColor: kGreen,
                                 date: card.date,
+                                alertColor: hasUnconfirmed ? kOrange : null,
+                                alertIcon: Icons.hourglass_top,
+                                alertCount: hasUnconfirmed ? _countOps(card.customerId, OperationStatus.unconfirmed) : 0,
                               ),
-                              if (showAlertBanner)
-                                _buildMergeActionBanner(
-                                  color: kGreen,
-                                  onTap: () => _onMergeTap(card.customerId, card.customerName, excludeBatchKey: card.batchKey),
-                                ),
                               const SizedBox(height: 12),
                               Row(
                                 children: [
@@ -1183,7 +1105,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                         minimumSize: const Size(0, 46),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                       ),
-                                      child: const Text('وصل', style: TextStyle(color: kPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                                      child: const Text('الوصل', style: TextStyle(color: kPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -1218,11 +1140,21 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       );
     }
 
-    final entries = grouped.entries.toList();
+    // بطاقات الجديدة / جاري التوصيل / تم التوصيل: بطاقة لكل مجموعة (مفتاح المجموعة)
+    // حتى لا تختلط مجموعتان منفصلتان لنفس العميل في بطاقة واحدة.
+    final Map<String, List<Operation>> groups = {};
+    for (final list in grouped.values) {
+      for (final op in list) {
+        final key = DataService.instance.getStageGroupKey(op) ?? '${op.customerId}_nogroup';
+        groups.putIfAbsent(key, () => []).add(op);
+      }
+    }
+
+    final entries = groups.entries.toList();
     entries.sort((a, b) {
-      final aMax = a.value.map((o) => o.createdAt).reduce((x, y) => x.isAfter(y) ? x : y);
-      final bMax = b.value.map((o) => o.createdAt).reduce((x, y) => x.isAfter(y) ? x : y);
-      return bMax.compareTo(aMax);
+      final aStart = _groupStartFor(a.key, a.value);
+      final bStart = _groupStartFor(b.key, b.value);
+      return bStart.compareTo(aStart);
     });
 
     final isDeliveredSubTab = tabIndex == 2 && _deliverySubTab == 1;
@@ -1232,26 +1164,25 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       itemCount: entries.length,
       itemBuilder: (context, index) {
         final entry = entries[index];
-        final customerId = entry.key;
+        final groupKey = entry.key;
         final ops = entry.value;
+        final customerId = ops.first.customerId;
         final customerName = ops.first.customerName;
         final total = ops.fold<int>(0, (sum, o) => sum + o.amount);
 
-        final confirmedCardsCount = DataService.instance.getConfirmedCardsForCustomer(customerId).length;
-        final hasConfirmedOps = confirmedCardsCount > 0;
-        final showMergeBtn = tabIndex == 0 && hasConfirmedOps;
+        final hasConfirmedOps = DataService.instance.hasConfirmedOrders(customerId);
 
-        final firstUnconfirmedDate = DataService.instance.getFirstUnconfirmedDateForCustomer(customerId);
-        final deliveredDate = ops.map((o) => o.deliveredAt ?? o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
-        final cardDate = tabIndex == 0
-            ? firstUnconfirmedDate
-            : (isDeliveredSubTab ? deliveredDate : null);
+        // تاريخ بداية دخول البطاقة إلى المرحلة (ثابت)
+        final cardDate = _groupStartFor(groupKey, ops);
 
         Color stripColor = isDelivery ? kSilver : kOrange;
         if (isDeliveredSubTab) stripColor = kSoftWhite;
 
+        // توحيد وضوح نصوص بطاقة «تم التوصيل» مع بطاقة «جاري التوصيل»
+        final Color textAccent = isDeliveredSubTab ? kSilver : stripColor;
+
         return AnimatedListItem(
-          key: ValueKey('${tabIndex}_${_deliverySubTab}_$customerId'),
+          key: ValueKey('${tabIndex}_${_deliverySubTab}_$groupKey'),
           index: index,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -1261,7 +1192,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 borderRadius: BorderRadius.circular(16),
                 onTap: () {
                   if (tabIndex == 2) {
-                    _openFullDeliveryScreen(customerId, customerName, isDeliveredTab: isDeliveredSubTab);
+                    _openFullDeliveryScreen(customerId, customerName, isDeliveredTab: isDeliveredSubTab, groupKey: groupKey);
                   } else {
                     Navigator.push(
                       context,
@@ -1270,8 +1201,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                           customerId: customerId,
                           customerName: customerName,
                           hideScanner: false,
-                          canMergeFromCard: showMergeBtn,
-                          onMergeRequested: () => _onMergeTap(customerId, customerName),
                         ),
                       ),
                     );
@@ -1283,15 +1212,12 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       customerId: customerId,
                       customerName: customerName,
                       cardOps: ops,
-                      canMerge: hasConfirmedOps,
                     );
                   } else if (tabIndex == 2 && !isDeliveredSubTab) {
                     _showCardLongPressSheet(
                       customerId: customerId,
                       customerName: customerName,
                       cardOps: ops,
-                      canMerge: false,
-                      showMerge: false,
                       showDelete: false,
                     );
                   } else if (tabIndex == 2 && isDeliveredSubTab) {
@@ -1299,9 +1225,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       customerId: customerId,
                       customerName: customerName,
                       cardOps: ops,
-                      canMerge: false,
-                      showMerge: false,
-                      showDelete: true,
                     );
                   }
                 },
@@ -1320,21 +1243,19 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                               customerName: customerName,
                               ordersCount: ops.length,
                               totalAmount: total,
-                              accentColor: stripColor,
+                              accentColor: textAccent,
                               date: cardDate,
+                              alertColor: (tabIndex == 0 && hasConfirmedOps) ? kGreen : null,
+                              alertIcon: Icons.check,
+                              alertCount: (tabIndex == 0 && hasConfirmedOps) ? _countOps(customerId, OperationStatus.confirmed) : 0,
                             ),
-                            if (showMergeBtn)
-                              _buildMergeActionBanner(
-                                color: kOrange,
-                                onTap: () => _onMergeTap(customerId, customerName),
-                              ),
                             if (isDelivery) ...[
                               const SizedBox(height: 12),
                               Row(
                                 children: [
                                   Expanded(
                                     child: TextButton(
-                                      onPressed: () => _onCancelOrder(customerId),
+                                      onPressed: () => _onCancelOrder(customerId, targetOps: ops),
                                       style: TextButton.styleFrom(
                                         backgroundColor: kDanger.withOpacity(0.15),
                                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1347,7 +1268,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: ElevatedButton(
-                                      onPressed: () => _onMarkAsDelivered(customerId, customerName),
+                                      onPressed: () => _onMarkAsDelivered(customerId, customerName, targetOps: ops),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: kPrimary.withOpacity(0.78),
                                         foregroundColor: Colors.white,
@@ -1378,10 +1299,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   }
 }
 
-// ═══════════════════════════════════════════════════════════
-// الشاشة الكاملة للتوصيل
-// ═══════════════════════════════════════════════════════════
-
 class _DeliveryFullScreen extends StatelessWidget {
   final String customerId;
   final String customerName;
@@ -1390,6 +1307,9 @@ class _DeliveryFullScreen extends StatelessWidget {
   final String Function(DateTime) formatDate;
   final void Function(String opId) onCancelOrder;
 
+  /// إن وُجد: تُعرض عمليات هذه المجموعة (البطاقة) فقط.
+  final String? groupKey;
+
   const _DeliveryFullScreen({
     required this.customerId,
     required this.customerName,
@@ -1397,6 +1317,7 @@ class _DeliveryFullScreen extends StatelessWidget {
     required this.formatAmount,
     required this.formatDate,
     required this.onCancelOrder,
+    this.groupKey,
   });
 
   BoxDecoration _neumorphicDecoration({Color? color, double radius = 16}) {
@@ -1418,7 +1339,9 @@ class _DeliveryFullScreen extends StatelessWidget {
           final targetStatus = isDeliveredTab ? OperationStatus.delivered : OperationStatus.outForDelivery;
           final ops = DataService.instance
               .getOperationsForCustomer(customerId)
-              .where((o) => o.status == targetStatus)
+              .where((o) =>
+                  o.status == targetStatus &&
+                  (groupKey == null || DataService.instance.getStageGroupKey(o) == groupKey))
               .toList()
             ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
@@ -1549,207 +1472,6 @@ class _DeliveryFullScreen extends StatelessWidget {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════
-// نافذة اختيار البطاقات للدمج
-// ═══════════════════════════════════════════════════════════
-
-class _MergeCardOption {
-  final String batchKey;
-  final bool isConfirmed;
-  final String customerName;
-  final int ordersCount;
-  final int totalAmount;
-  final DateTime date;
-
-  const _MergeCardOption({
-    required this.batchKey,
-    required this.isConfirmed,
-    required this.customerName,
-    required this.ordersCount,
-    required this.totalAmount,
-    required this.date,
-  });
-}
-
-class _MergeSelectionResult {
-  final Set<String> selectedKeys;
-  const _MergeSelectionResult(this.selectedKeys);
-}
-
-class _MergeSelectionDialog extends StatefulWidget {
-  final String customerName;
-  final List<_MergeCardOption> options;
-  final String? primaryBatchKey;
-  final String Function(int) formatAmount;
-  final String Function(DateTime) formatDate;
-
-  const _MergeSelectionDialog({
-    required this.customerName,
-    required this.options,
-    this.primaryBatchKey,
-    required this.formatAmount,
-    required this.formatDate,
-  });
-
-  @override
-  State<_MergeSelectionDialog> createState() => _MergeSelectionDialogState();
-}
-
-class _MergeSelectionDialogState extends State<_MergeSelectionDialog> {
-  late final Set<String> _selected;
-
-  @override
-  void initState() {
-    super.initState();
-    _selected = {};
-    if (widget.primaryBatchKey != null) {
-      _selected.add(widget.primaryBatchKey!);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text(
-          'دمج بطاقات ${widget.customerName}',
-          style: const TextStyle(color: kTextPrimary, fontSize: 17, fontWeight: FontWeight.bold),
-          textAlign: TextAlign.center,
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'اختر البطاقات التي تريد دمجها. إذا اخترت بطاقة غير مؤكدة، سترجع كل البطاقات المختارة إلى "غير مؤكدة" لاستكمال التأكيد.',
-                style: TextStyle(color: kTextSecondary, fontSize: 12.5, height: 1.4),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 340),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: widget.options.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final opt = widget.options[i];
-                    final isPrimary = widget.primaryBatchKey == opt.batchKey;
-                    final isSelected = _selected.contains(opt.batchKey);
-                    final color = opt.isConfirmed ? kGreen : kOrange;
-
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: isPrimary
-                          ? null
-                          : () {
-                              setState(() {
-                                if (isSelected) {
-                                  _selected.remove(opt.batchKey);
-                                } else {
-                                  _selected.add(opt.batchKey);
-                                }
-                              });
-                            },
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: kSurfaceColor,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isSelected ? color : Colors.white.withOpacity(0.08),
-                            width: isSelected ? 2 : 1,
-                          ),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 8, offset: const Offset(0, 4)),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 22, height: 22,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isSelected ? color : Colors.transparent,
-                                border: Border.all(color: color, width: 2),
-                              ),
-                              child: isSelected
-                                  ? const Icon(Icons.check, color: Colors.white, size: 14)
-                                  : null,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        opt.isConfirmed ? 'بطاقة مؤكدة' : 'بطاقة غير مؤكدة',
-                                        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.bold),
-                                      ),
-                                      if (isPrimary) ...[
-                                        const SizedBox(width: 6),
-                                        const Text('(أساسية)', style: TextStyle(color: kTextSecondary, fontSize: 10)),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text('${opt.ordersCount} طلبات — ${widget.formatAmount(opt.totalAmount)} د.ع',
-                                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                                  const SizedBox(height: 2),
-                                  Text(widget.formatDate(opt.date),
-                                      style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 12, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('إلغاء', style: TextStyle(color: kTextSecondary)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: _selected.length >= 2
-                      ? () => Navigator.pop(context, _MergeSelectionResult(_selected))
-                      : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _selected.length >= 2 ? kOrange : kOrange.withOpacity(0.4),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('دمج', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
