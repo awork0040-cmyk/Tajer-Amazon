@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/printer_service.dart';
+import '../services/template_service.dart';
 import '../utils/constants.dart';
+import 'template_editor_screen.dart';
 
 class PrinterSettingsScreen extends StatefulWidget {
   const PrinterSettingsScreen({super.key});
@@ -20,7 +22,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   bool _isTestingPrint = false;
   List<ScanResult> _discoveredPrinters = [];
 
-  double _density = 3.0;
+  double _density = 8.0;
   double _timeout = 10.0;
   int _printMethod = 0;
 
@@ -34,7 +36,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _density = (prefs.getDouble(_prefDensity) ?? 3.0).clamp(1.0, 5.0);
+      _density = (prefs.getDouble(_prefDensity) ?? 8.0).clamp(1.0, 15.0);
       _timeout = (prefs.getDouble(_prefTimeout) ?? 10.0).clamp(2.0, 15.0);
       _printMethod = (prefs.getInt(_prefPrintMethod) ?? 0).clamp(0, 1);
     });
@@ -47,7 +49,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
 
   Future<void> _saveSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_prefDensity, _density);
+    await prefs.setDouble(_prefDensity, _density.clamp(1.0, 15.0));
     await prefs.setDouble(_prefTimeout, _timeout);
     await prefs.setInt(_prefPrintMethod, _printMethod);
   }
@@ -153,6 +155,45 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     } else {
       _showSnackBar('فشل الاتصال بـ $name', Colors.red);
     }
+  }
+
+  Future<void> _openTemplateEditor() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const TemplateEditorScreen()),
+    );
+    if (!mounted) return;
+    setState(() {}); // تحديث عرض معلومات القالب بعد العودة
+  }
+
+  Future<void> _resetTemplate() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('استعادة القالب الافتراضي',
+            style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
+        content: const Text(
+            'سيتم حذف كل تعديلات القالب والعودة للتصميم الأصلي. هل تريد المتابعة؟',
+            style: TextStyle(color: kTextSecondary, fontSize: 13)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء', style: TextStyle(color: kTextSecondary))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('استعادة',
+                  style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await TemplateService.instance.load();
+    await TemplateService.instance.resetToDefaults();
+    if (!mounted) return;
+    setState(() {});
+    _showSnackBar('تمت استعادة القالب الافتراضي', Colors.green);
   }
 
   BoxDecoration _neumorphicDecoration({Color? color, double radius = 16}) {
@@ -478,8 +519,8 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                           Slider(
                             value: _density,
                             min: 1,
-                            max: 5,
-                            divisions: 4,
+                            max: 15,
+                            divisions: 14,
                             activeColor: kPrimary,
                             inactiveColor: kScaffoldBg,
                             onChanged: (v) => setState(() => _density = v),
@@ -525,6 +566,63 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                                 _buildPrintMethodTab('معاينة', 1),
                               ],
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // ============ قسم قالب الملصق (جديد) ============
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: _neumorphicDecoration(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: const [
+                              Icon(Icons.receipt_long, color: kPrimary, size: 20),
+                              SizedBox(width: 8),
+                              Text(
+                                'قالب الملصق',
+                                style: TextStyle(
+                                    color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'خصّص شكل الملصق: موقع العناصر، أحجامها، الشفافية، والسمك.',
+                            style: TextStyle(color: kTextSecondary, fontSize: 12),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'المقاس الثابت: 50×30 مم · 384×240 بكسل',
+                            style: TextStyle(
+                                color: kTextSecondary.withValues(alpha: 0.7), fontSize: 11),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildActionButton(
+                                  icon: Icons.edit,
+                                  label: 'تحرير القالب',
+                                  color: kPrimary,
+                                  onTap: _openTemplateEditor,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _buildActionButton(
+                                  icon: Icons.restore,
+                                  label: 'استعادة الافتراضي',
+                                  color: Colors.orange,
+                                  onTap: _resetTemplate,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

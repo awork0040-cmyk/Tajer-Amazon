@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
 import '../services/data_service.dart';
+import '../services/printer_service.dart';
+import '../services/template_service.dart';
 import 'customer_selection_screen.dart';
 import 'recent_operations_screen.dart';
 import 'printer_settings_screen.dart';
@@ -34,7 +40,23 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   MockCustomer? _exactMatchCustomer;
 
   @override
+  void initState() {
+    super.initState();
+    _printerConnected = PrinterService.instance.isConnected;
+    PrinterService.instance.addListener(_onPrinterChanged);
+    TemplateService.instance.load();
+  }
+
+  void _onPrinterChanged() {
+    if (!mounted) return;
+    setState(() {
+      _printerConnected = PrinterService.instance.isConnected;
+    });
+  }
+
+  @override
   void dispose() {
+    PrinterService.instance.removeListener(_onPrinterChanged);
     _nameController.dispose();
     _nameFocusNode.dispose();
     super.dispose();
@@ -73,8 +95,14 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         }
       }
 
-      // نفس البحث الموحد (الاسم الأساسي ثم الكنية، الأحدث استخداماً أولاً) بدون البحث بالرقم
-      _suggestions = DataService.instance.searchCustomersByRecency(trimmed, includePhone: false);
+      _suggestions = DataService.instance.customers.where((c) {
+        final normPrimary = _normalizeArabic(c.primaryName);
+        if (normPrimary.startsWith(normalizedQuery)) return true;
+        for (var alias in c.aliases) {
+          if (_normalizeArabic(alias).startsWith(normalizedQuery)) return true;
+        }
+        return false;
+      }).toList();
 
       _showSuggestions = true;
     });
@@ -101,7 +129,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     setState(() {
       if (_amount == '0') {
         _amount = digit;
-      } else if (_amount.length < 8) {
+      } else if (_amount.length < 12) {
         _amount = '$_amount$digit';
       }
     });
@@ -110,7 +138,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   void _onTripleZero() {
     setState(() {
       if (_amount == '0') return;
-      if (_amount.length + 3 <= 8) _amount = '${_amount}000';
+      if (_amount.length + 3 <= 12) _amount = '${_amount}000';
     });
   }
 
@@ -145,7 +173,6 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       context,
       MaterialPageRoute(builder: (_) => const CustomerSelectionScreen()),
     );
-    if (!mounted) return;
     if (result != null && result.id.isNotEmpty) {
       final found = DataService.instance.getCustomerById(result.id);
       if (found != null) {
@@ -195,7 +222,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('تأكيد الهدية', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: const Text('سيتم تصفير المبلغ وحفظ الطلب كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
+        content: const Text('سيتم تصفير المبلغ وحفظ العملية كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -235,20 +262,35 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     );
   }
 
-  void _onSaveAndPrint() {
+  void _showSnackBar(String message, Color color) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: color,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // حفظ + طباعة/معاينة
+  // ─────────────────────────────────────────────────────────
+  Future<void> _onSaveAndPrint() async {
     if (!_canSave) return;
     setState(() => _isSaving = true);
 
-    // نحفظ الاسم والمبلغ قبل المسح حتى تظهر في رسالة التأكيد
-    final savedName = _exactMatchCustomer!.primaryName;
-    final savedAmountText = _formattedAmount();
-    final savedIsGift = _isGift;
-
+    final wasGift = _isGift;
     final amountValue = int.tryParse(_amount) ?? 0;
-    DataService.instance.addOperation(
+    final customerName = _exactMatchCustomer!.primaryName;
+    final storeName = DataService.instance.getStoreName();
+
+    final op = DataService.instance.addOperation(
       customerId: _exactMatchCustomer!.id,
       amount: amountValue,
-      isGift: _isGift,
+      isGift: wasGift,
     );
 
     setState(() {
@@ -256,17 +298,150 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       _nameController.clear();
       _exactMatchCustomer = null;
       _isGift = false;
-      _isSaving = false;
       _showSuggestions = false;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(savedIsGift ? 'تم حفظ هدية لـ $savedName' : 'تم حفظ طلب $savedName — $savedAmountText د.ع'),
-        backgroundColor: const Color(0xFF3FB950),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 1),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    if (op == null) {
+      setState(() => _isSaving = false);
+      _showSnackBar('فشل الحفظ', Colors.red);
+      return;
+    }
+
+    _showSnackBar('تم الحفظ بنجاح', const Color(0xFF3FB950));
+
+    final prefs = await SharedPreferences.getInstance();
+    final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
+    final printMethod = prefs.getInt('printer_print_method') ?? 0;
+
+    await TemplateService.instance.load();
+    final elements = TemplateService.instance.buildElementsForOperation(
+      serial: op.serial,
+      customerName: customerName,
+      amount: amountValue,
+      storeName: storeName,
+      isGift: wasGift,
+    );
+
+    if (!mounted) {
+      setState(() => _isSaving = false);
+      return;
+    }
+
+    if (printMethod == 1) {
+      await _showPreviewDialog(elements, density, op.serial);
+    } else {
+      if (!PrinterService.instance.isConnected) {
+        _showSnackBar('العملية حُفظت. الطابعة غير متصلة.', const Color(0xFFD29922));
+      } else {
+        final ok = await PrinterService.instance.printStickerElements(elements, density: density);
+        if (!mounted) return;
+        _showSnackBar(
+          ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة، تحقق من الطابعة',
+          ok ? const Color(0xFF3FB950) : Colors.red,
+        );
+      }
+    }
+
+    if (mounted) setState(() => _isSaving = false);
+  }
+
+  Future<ui.Image?> _buildPreviewImage(Uint8List mono) async {
+    const int w = PrinterService.stickerWidthPx;
+    const int h = PrinterService.stickerHeightPx;
+    const int bpr = PrinterService.bytesPerRow;
+    final rgba = Uint8List(w * h * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final byteIdx = y * bpr + (x ~/ 8);
+        final bitIdx = 7 - (x % 8);
+        final isBlack = ((mono[byteIdx] >> bitIdx) & 1) == 1;
+        final v = isBlack ? 0 : 255;
+        final idx = (y * w + x) * 4;
+        rgba[idx] = v;
+        rgba[idx + 1] = v;
+        rgba[idx + 2] = v;
+        rgba[idx + 3] = 255;
+      }
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, completer.complete);
+    return completer.future;
+  }
+
+  Future<void> _showPreviewDialog(
+    List<StickerElementConfig> elements,
+    int density,
+    String serial,
+  ) async {
+    final mono = await PrinterService.instance.renderStickerMonochrome384x240(elements);
+    final img = await _buildPreviewImage(mono);
+    if (!mounted || img == null) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'معاينة الملصق · $serial',
+          style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+          textAlign: TextAlign.center,
+        ),
+        content: AspectRatio(
+          aspectRatio: 384 / 240,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: RawImage(
+              image: img,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+            ),
+          ),
+        ),
+        actionsPadding: const EdgeInsets.only(bottom: 12, left: 12, right: 12),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  child: const Text('إغلاق', style: TextStyle(color: kTextSecondary, fontSize: 14)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    if (!PrinterService.instance.isConnected) {
+                      _showSnackBar('الطابعة غير متصلة', Colors.red);
+                      return;
+                    }
+                    final ok = await PrinterService.instance.printStickerElements(elements, density: density);
+                    if (!mounted) return;
+                    _showSnackBar(
+                      ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة',
+                      ok ? const Color(0xFF3FB950) : Colors.red,
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimaryDark,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('طباعة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -411,7 +586,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       toolbarHeight: 70,
       leadingWidth: 70,
       leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
-      title: const Text('البيع المباشر', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+      title: const Text('البيع السريع', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
     );
   }
 
@@ -425,22 +600,18 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         children: [
           const Text('المبلغ الإجمالي', style: TextStyle(color: kTextSecondary, fontSize: 13)),
           const SizedBox(height: kSpacingInner),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(_formattedAmount(), style: const TextStyle(color: kTextPrimary, fontSize: 40, fontWeight: FontWeight.bold)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(_formattedAmount(), style: const TextStyle(color: kTextPrimary, fontSize: 40, fontWeight: FontWeight.bold)),
+              const SizedBox(width: kIconGap),
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('د.ع', style: TextStyle(color: kTextSecondary, fontSize: 15))),
+              if (_isGift) ...[
                 const SizedBox(width: kIconGap),
-                const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('د.ع', style: TextStyle(color: kTextSecondary, fontSize: 15))),
-                if (_isGift) ...[
-                  const SizedBox(width: kIconGap),
-                  const Icon(Icons.card_giftcard, color: Colors.amber, size: 20),
-                ],
+                const Icon(Icons.card_giftcard, color: Colors.amber, size: 20),
               ],
-            ),
+            ],
           ),
         ],
       ),
@@ -481,7 +652,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
             ),
           ),
         ),
-        if (_nameController.text.isNotEmpty && _exactMatchCustomer == null && _suggestions.isEmpty)
+        if (_nameController.text.isNotEmpty && _exactMatchCustomer == null)
           Padding(
             padding: const EdgeInsets.only(top: 6, right: 8),
             child: Text('الاسم غير موجود. اختر عميلاً أو أضف عميلاً جديداً.', style: TextStyle(color: Colors.red.shade400, fontSize: 12)),
@@ -495,7 +666,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       children: [
         Expanded(child: _actionButton(icon: Icons.group, label: 'اختيار عميل', onTap: _openCustomerSelection)),
         const SizedBox(width: kSpacingInner),
-        Expanded(child: _actionButton(icon: Icons.list, label: 'الطلبات', onTap: _openRecentOperations)),
+        Expanded(child: _actionButton(icon: Icons.list, label: 'العمليات', onTap: _openRecentOperations)),
       ],
     );
   }
@@ -601,7 +772,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
                 boxShadow: [BoxShadow(color: kPrimaryDark.withOpacity(0.4), blurRadius: 12, offset: const Offset(0, 6))],
               ),
               child: ElevatedButton(
-                onPressed: _canSave ? _onSaveAndPrint : null,
+                onPressed: (_canSave && !PrinterService.instance.isPrinting) ? _onSaveAndPrint : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: kPrimaryDark,
                   disabledBackgroundColor: const Color(0xFF1C2733),

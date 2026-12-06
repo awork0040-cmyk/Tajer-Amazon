@@ -1,8 +1,14 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
+import '../services/printer_service.dart';
+import '../services/template_service.dart';
 import '../widgets/animated_list_item.dart';
 import 'scanner_screen.dart';
 
@@ -25,7 +31,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
   void _showSnack(String msg, Color color) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg), backgroundColor: color, behavior: SnackBarBehavior.floating,
-      duration: const Duration(seconds: 1),
+      duration: const Duration(seconds: 2),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ));
   }
@@ -38,6 +44,148 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
     if (serial != null && serial.isNotEmpty) {
       _searchController.text = serial;
       setState(() => _searchQuery = serial);
+    }
+  }
+
+  Future<ui.Image?> _buildPreviewImage(Uint8List mono) async {
+    const int w = PrinterService.stickerWidthPx;
+    const int h = PrinterService.stickerHeightPx;
+    const int bpr = PrinterService.bytesPerRow;
+    final rgba = Uint8List(w * h * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final byteIdx = y * bpr + (x ~/ 8);
+        final bitIdx = 7 - (x % 8);
+        final isBlack = ((mono[byteIdx] >> bitIdx) & 1) == 1;
+        final v = isBlack ? 0 : 255;
+        final idx = (y * w + x) * 4;
+        rgba[idx] = v;
+        rgba[idx + 1] = v;
+        rgba[idx + 2] = v;
+        rgba[idx + 3] = 255;
+      }
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, completer.complete);
+    return completer.future;
+  }
+
+  Future<void> _showPreviewDialog(
+    List<StickerElementConfig> elements,
+    int density,
+    String serial,
+  ) async {
+    final mono = await PrinterService.instance.renderStickerMonochrome384x240(elements);
+    final img = await _buildPreviewImage(mono);
+    if (!mounted || img == null) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'معاينة الملصق · $serial',
+          style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+          textAlign: TextAlign.center,
+        ),
+        content: AspectRatio(
+          aspectRatio: 384 / 240,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: RawImage(
+              image: img,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+            ),
+          ),
+        ),
+        actionsPadding: const EdgeInsets.only(bottom: 12, left: 12, right: 12),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  child: const Text('إغلاق', style: TextStyle(color: kTextSecondary, fontSize: 14)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    if (!PrinterService.instance.isConnected) {
+                      _showSnack('الطابعة غير متصلة', Colors.red);
+                      return;
+                    }
+                    if (PrinterService.instance.isPrinting) {
+                      _showSnack('الطابعة مشغولة، انتظر انتهاء الطباعة', const Color(0xFFD29922));
+                      return;
+                    }
+                    final ok = await PrinterService.instance.printStickerElements(elements, density: density);
+                    if (!mounted) return;
+                    _showSnack(
+                      ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة',
+                      ok ? const Color(0xFF3FB950) : Colors.red,
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimaryDark,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('طباعة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _printOperation(Operation op) async {
+    if (PrinterService.instance.isPrinting) {
+      _showSnack('الطابعة مشغولة، انتظر انتهاء الطباعة', const Color(0xFFD29922));
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
+    final printMethod = prefs.getInt('printer_print_method') ?? 0;
+
+    final storeName = DataService.instance.getStoreName();
+    await TemplateService.instance.load();
+    final elements = TemplateService.instance.buildElementsForOperation(
+      serial: op.serial,
+      customerName: op.customerName,
+      amount: op.amount,
+      storeName: storeName,
+      isGift: op.isGift,
+    );
+
+    if (!mounted) return;
+
+    if (printMethod == 1) {
+      await _showPreviewDialog(elements, density, op.serial);
+    } else {
+      if (!PrinterService.instance.isConnected) {
+        _showSnack('الطابعة غير متصلة', const Color(0xFFD29922));
+        return;
+      }
+      final ok = await PrinterService.instance.printStickerElements(elements, density: density);
+      if (!mounted) return;
+      _showSnack(
+        ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة، تحقق من الطابعة',
+        ok ? const Color(0xFF3FB950) : Colors.red,
+      );
     }
   }
 
@@ -80,7 +228,11 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                   textColor: Colors.white,
                   onTap: () {
                     Navigator.pop(context);
-                    _showSnack('إعادة الطباعة ستُبرمج لاحقاً', kPrimaryDark);
+                    if (PrinterService.instance.isPrinting) {
+                      _showSnack('الطابعة مشغولة، انتظر انتهاء الطباعة', const Color(0xFFD29922));
+                      return;
+                    }
+                    _printOperation(op);
                   },
                 ),
                 _buildSheetItem(
@@ -255,7 +407,6 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                     decoration: _neumorphicDecoration(),
                     child: Row(
                       children: [
-                        // النصف الأيمن (في RTL): زر المسح
                         Material(
                           color: Colors.transparent,
                           child: InkWell(
@@ -276,9 +427,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                             ),
                           ),
                         ),
-                        // فاصل
                         Container(width: 1, height: 24, color: Colors.white12),
-                        // النصف الأيسر: حقل البحث
                         Expanded(
                           child: TextField(
                             controller: _searchController,

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
 import '../services/settings_service.dart';
 import '../services/sound_service.dart';
+import '../services/template_service.dart';
 
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({Key? key}) : super(key: key);
@@ -15,27 +17,29 @@ class ScannerScreen extends StatefulWidget {
 }
 
 class _ScannerScreenState extends State<ScannerScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final MobileScannerController _controller;
   late final AnimationController _scanLineController;
   late final AnimationController _pulseController;
 
   bool _isProcessing = false;
   bool _torchOn = false;
+  bool _permissionChecked = false;
+  bool _hasCameraPermission = false;
+  bool _permanentlyDenied = false;
   DateTime? _lastInvalidScan;
 
   Color _frameColor = Colors.white;
   double _pulseScale = 1.0;
   Timer? _colorResetTimer;
 
-  static const String _notFoundMessage =
-      'لا توجد عملية بهذا الرمز. قد يكون الملصق تالفاً أو لعملية محذوفة.';
   static const String _unreadableMessage =
       'تعذر قراءة الرمز. تأكد من وضوحه أو اقترب أكثر.';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = MobileScannerController(
       facing: CameraFacing.back,
       torchEnabled: false,
@@ -56,10 +60,63 @@ class _ScannerScreenState extends State<ScannerScreen>
     _pulseController.addListener(() {
       setState(() => _pulseScale = 1.0 + (_pulseController.value * 0.08));
     });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestCameraPermission();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _permanentlyDenied &&
+        !_hasCameraPermission) {
+      _recheckPermissionOnResume();
+    }
+  }
+
+  Future<void> _recheckPermissionOnResume() async {
+    final status = await Permission.camera.status;
+    if (!mounted) return;
+    if (status.isGranted) {
+      setState(() {
+        _hasCameraPermission = true;
+        _permanentlyDenied = false;
+        _permissionChecked = true;
+      });
+      try {
+        await _controller.start();
+      } catch (_) {}
+    } else {
+      setState(() {
+        _hasCameraPermission = false;
+        _permanentlyDenied = status.isPermanentlyDenied;
+        _permissionChecked = true;
+      });
+    }
+  }
+
+  Future<void> _requestCameraPermission() async {
+    var status = await Permission.camera.status;
+    if (!status.isGranted) {
+      status = await Permission.camera.request();
+    }
+    if (!mounted) return;
+    setState(() {
+      _hasCameraPermission = status.isGranted;
+      _permanentlyDenied = status.isPermanentlyDenied;
+      _permissionChecked = true;
+    });
+    if (status.isGranted) {
+      try {
+        await _controller.start();
+      } catch (_) {}
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scanLineController.dispose();
     _pulseController.dispose();
     _controller.dispose();
@@ -68,17 +125,27 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _toggleTorch() async {
+    if (!_hasCameraPermission) {
+      await _requestCameraPermission();
+      if (!_hasCameraPermission) return;
+    }
     try {
       await _controller.toggleTorch();
       if (!mounted) return;
       final newState = _controller.value.torchState;
-      final isOn = newState == TorchState.on;
+      final isOn = newState == TorchState.on ||
+          (newState == TorchState.auto && !_torchOn) ||
+          (!_torchOn && newState != TorchState.off);
       setState(() => _torchOn = isOn);
-      if (!isOn) {
+      if (newState == TorchState.unavailable) {
+        setState(() => _torchOn = false);
         _showInfoSnack('الفلاش غير متاح على هذه المنصة');
       }
     } catch (_) {
-      if (mounted) _showInfoSnack('الفلاش غير متاح على هذه المنصة');
+      if (mounted) {
+        setState(() => _torchOn = false);
+        _showInfoSnack('الفلاش غير متاح على هذه المنصة');
+      }
     }
   }
 
@@ -99,7 +166,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(overrideMessage ?? _notFoundMessage),
+        content: Text(overrideMessage ?? _unreadableMessage),
         backgroundColor: const Color(0xFFE53935),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
@@ -119,53 +186,9 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
   }
 
-  Future<void> _onDetect(BarcodeCapture capture) async {
-    if (_isProcessing) return;
-
-    final barcodes = capture.barcodes;
-    if (barcodes.isEmpty) return;
-
-    final value = barcodes.first.rawValue;
-
-    // رمز مكتشف لكن غير قابل للقراءة (تالف/مقصوص)
-    if (value == null || value.isEmpty) {
-      final now = DateTime.now();
-      if (_lastInvalidScan != null &&
-          now.difference(_lastInvalidScan!).inMilliseconds < 2000) {
-        return;
-      }
-      _lastInvalidScan = now;
-      _showNotFoundSnack(overrideMessage: _unreadableMessage);
-      return;
-    }
-
-    final op = DataService.instance.getOperationBySerial(value);
-    final isValid = op != null && op.status != OperationStatus.deleted;
-
-    if (isValid) {
-      _isProcessing = true;
-
-      SoundService.instance.setEnabled(SettingsService.instance.scanSound);
-      SoundService.instance
-          .setVibrationEnabled(SettingsService.instance.scanVibration);
-
-      if (SettingsService.instance.scanSound) {
-        SoundService.instance.playScan();
-      }
-      if (SettingsService.instance.scanVibration) {
-        SoundService.instance.vibrateMedium();
-      }
-
-      _flashFrameColor(const Color(0xFF3FB950));
-
-      await Future.delayed(const Duration(milliseconds: 300));
-
-      if (!mounted) return;
-      Navigator.pop(context, value);
-      return;
-    }
-
-    // QR صالح الشكل لكن لا يخص أي عملية
+  /// معالجة المسح الخاطئ (تالف، محذوف، غير مسجل).
+  /// تحوي debounce موحّد لمنع تكرار الرسائل.
+  void _handleInvalidScan({required String message}) {
     final now = DateTime.now();
     if (_lastInvalidScan != null &&
         now.difference(_lastInvalidScan!).inMilliseconds < 2000) {
@@ -185,7 +208,76 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
 
     _flashFrameColor(const Color(0xFFE53935));
-    _showNotFoundSnack();
+    _showNotFoundSnack(overrideMessage: message);
+  }
+
+  /// معالجة المسح الناجح.
+  Future<void> _handleSuccessfulScan(String serial) async {
+    _isProcessing = true;
+
+    SoundService.instance.setEnabled(SettingsService.instance.scanSound);
+    SoundService.instance
+        .setVibrationEnabled(SettingsService.instance.scanVibration);
+
+    if (SettingsService.instance.scanSound) {
+      SoundService.instance.playScan();
+    }
+    if (SettingsService.instance.scanVibration) {
+      SoundService.instance.vibrateMedium();
+    }
+
+    _flashFrameColor(const Color(0xFF3FB950));
+
+    await Future.delayed(const Duration(milliseconds: 300));
+
+    if (!mounted) return;
+    Navigator.pop(context, serial);
+  }
+
+  Future<void> _onDetect(BarcodeCapture capture) async {
+    if (_isProcessing) return;
+
+    final barcodes = capture.barcodes;
+    if (barcodes.isEmpty) return;
+
+    final value = barcodes.first.rawValue;
+
+    // 1. QR فارغ/غير قابل للقراءة
+    if (value == null || value.isEmpty) {
+      _handleInvalidScan(message: _unreadableMessage);
+      return;
+    }
+
+    // 2. فك تشفير الحمولة والتحقق من المفتاح
+    final decoded = TemplateService.instance.tryDecodeQrPayload(value);
+
+    // 3. صيغة غير معروفة
+    if (decoded.status == QrDecodeStatus.malformed) {
+      _handleInvalidScan(message: 'الرمز تالف. جرّب زاوية أخرى.');
+      return;
+    }
+
+    // 4. المفتاح لا يطابق (خطأ قراءة محتمل)
+    if (decoded.status == QrDecodeStatus.invalid) {
+      _handleInvalidScan(message: 'الرمز تالف. جرّب زاوية أخرى.');
+      return;
+    }
+
+    // 5. الصيغة سليمة — ابحث عن العملية
+    final serial = decoded.serial!;
+    final op = DataService.instance.getOperationBySerial(serial);
+
+    if (op == null) {
+      _handleInvalidScan(message: 'الرقم غير مسجل في التطبيق.');
+      return;
+    }
+    if (op.status == OperationStatus.deleted) {
+      _handleInvalidScan(message: 'هذه العملية في سلة المحذوفات.');
+      return;
+    }
+
+    // نجاح
+    await _handleSuccessfulScan(serial);
   }
 
   Widget _buildFloatingButton({
@@ -361,6 +453,44 @@ class _ScannerScreenState extends State<ScannerScreen>
     );
   }
 
+  Widget _buildPermissionPrompt() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.camera_alt_outlined, color: Colors.white70, size: 52),
+            const SizedBox(height: 16),
+            Text(
+              _permanentlyDenied
+                  ? 'صلاحية الكاميرا مرفوضة بشكل دائم. يرجى تفعيلها من إعدادات التطبيق.'
+                  : 'يتطلب مسح رمز QR منح صلاحية استخدام الكاميرا.',
+              style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.5),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: _permanentlyDenied
+                  ? () => openAppSettings()
+                  : _requestCameraPermission,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimaryDark,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text(
+                _permanentlyDenied ? 'فتح الإعدادات' : 'منح الصلاحية',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -399,22 +529,27 @@ class _ScannerScreenState extends State<ScannerScreen>
         ),
         body: Stack(
           children: [
-            MobileScanner(
-              controller: _controller,
-              onDetect: _onDetect,
-              errorBuilder: (context, error, child) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'تعذر فتح الكاميرا.\n${error.errorDetails?.message ?? error.errorCode.name}',
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      textAlign: TextAlign.center,
+            if (!_permissionChecked)
+              const Center(child: CircularProgressIndicator())
+            else if (_hasCameraPermission)
+              MobileScanner(
+                controller: _controller,
+                onDetect: _onDetect,
+                errorBuilder: (context, error, child) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'تعذر فتح الكاميرا.\n${error.errorDetails?.message ?? error.errorCode.name}',
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
+                  );
+                },
+              )
+            else
+              _buildPermissionPrompt(),
             _buildOverlay(),
             _buildScannerFrame(),
             Positioned(

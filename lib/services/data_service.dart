@@ -788,14 +788,14 @@ class DataService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addOperation({required String customerId, required int amount, bool isGift = false}) {
+  Operation? addOperation({required String customerId, required int amount, bool isGift = false}) {
     final idx = _customers.indexWhere((c) => c.id == customerId);
-    if (idx == -1) return;
+    if (idx == -1) return null;
     _serialCounter++;
     _idCounter++;
     final now = DateTime.now();
     final key = _openGroupKey(customerId, OperationStatus.unconfirmed, start: now);
-    _operations.add(Operation(
+    final op = Operation(
       id: 'op$_idCounter',
       serial: 'TA1-$_serialCounter',
       customerId: customerId,
@@ -805,10 +805,12 @@ class DataService extends ChangeNotifier {
       status: OperationStatus.unconfirmed,
       createdAt: now,
       newGroupKey: key,
-    ));
+    );
+    _operations.add(op);
     _customers[idx] = _customers[idx].copyWith(lastUsedAt: now);
     _recalculateStatsForCustomer(customerId);
     notifyListeners();
+    return op;
   }
 
   void deleteOperation(String opId) {

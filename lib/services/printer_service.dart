@@ -1,9 +1,40 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:qr/qr.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'printers/printer_profile.dart';
+import 'printers/printer_registry.dart';
+
+class StickerElementConfig {
+  final String id;
+  final String type; // 'qr', 'customerName', 'serialNumber', 'price', 'storeName'
+  final String value;
+  final bool enabled;
+  final double x; // نسبة أو إحداثي ضمن 0..384
+  final double y; // ضمن 0..240
+  final double scale; // حجم العنصر
+  final double opacity; // 0.0 .. 1.0
+  final bool isBold;
+
+  const StickerElementConfig({
+    required this.id,
+    required this.type,
+    required this.value,
+    this.enabled = true,
+    this.x = 0,
+    this.y = 0,
+    this.scale = 1.0,
+    this.opacity = 1.0,
+    this.isBold = false,
+  });
+}
 
 class PrinterService extends ChangeNotifier {
   PrinterService._();
@@ -12,20 +43,46 @@ class PrinterService extends ChangeNotifier {
   static const String _prefPrinterId = 'saved_printer_id';
   static const String _prefPrinterName = 'saved_printer_name';
 
+  static const int stickerWidthPx = 384; // 50mm * 8 dots/mm (203 DPI)
+  static const int stickerHeightPx = 240; // 30mm * 8 dots/mm (203 DPI)
+  static const int bytesPerRow = stickerWidthPx ~/ 8; // 48 bytes
+
   BluetoothDevice? _connectedDevice;
   BluetoothCharacteristic? _writeCharacteristic;
+  StreamSubscription<BluetoothConnectionState>? _connectionSubscription;
+
+  /// البروفايل النشط للطابعة المتصلة حالياً.
+  PrinterProfile? _activeProfile;
+
   String? _savedPrinterId;
   String? _savedPrinterName;
   bool _isBusy = false;
+  bool _isPrinting = false;
+  bool _userInitiatedDisconnect = false;
+  bool _reconnecting = false;
+  bool _disposed = false;
 
   bool get isConnected => _connectedDevice != null && _writeCharacteristic != null;
   bool get isBusy => _isBusy;
+  bool get isPrinting => _isPrinting;
   String? get connectedPrinterName => _connectedDevice?.platformName.isNotEmpty == true
       ? _connectedDevice!.platformName
       : (_savedPrinterName ?? (isConnected ? 'Phomemo M110' : null));
   String? get savedPrinterName => _savedPrinterName;
 
-  /// تحميل الطابعة المحفوظة مسبقاً (اختيارياً محاولة اتصال صامت)
+  PrinterProfile? get activeProfile => _activeProfile;
+
+  void _clearConnectionState({bool notify = true}) {
+    _connectionSubscription?.cancel();
+    _connectionSubscription = null;
+    _connectedDevice = null;
+    _writeCharacteristic = null;
+    _activeProfile = null;
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
   Future<void> loadSavedPrinter({bool autoConnect = false, int timeoutSeconds = 8}) async {
     final prefs = await SharedPreferences.getInstance();
     _savedPrinterId = prefs.getString(_prefPrinterId);
@@ -38,20 +95,41 @@ class PrinterService extends ChangeNotifier {
     }
   }
 
-  /// طلب صلاحيات البلوتوث المطلوبة في أندرويد
   Future<bool> requestPermissions() async {
-    final statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.locationWhenInUse,
-    ].request();
+    if (kIsWeb) return true;
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
 
-    final scanOk = statuses[Permission.bluetoothScan]?.isGranted ?? false;
-    final connectOk = statuses[Permission.bluetoothConnect]?.isGranted ?? false;
-    return scanOk && connectOk;
+    int sdkInt = 0;
+    try {
+      final info = await DeviceInfoPlugin().androidInfo;
+      sdkInt = info.version.sdkInt;
+    } catch (_) {
+      final statuses = await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.locationWhenInUse,
+      ].request();
+      return (statuses[Permission.bluetoothScan]?.isGranted ?? false) &&
+          (statuses[Permission.bluetoothConnect]?.isGranted ?? false);
+    }
+
+    if (sdkInt >= 31) {
+      final statuses = await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+      ].request();
+      return (statuses[Permission.bluetoothScan]?.isGranted ?? false) &&
+          (statuses[Permission.bluetoothConnect]?.isGranted ?? false);
+    }
+
+    if (sdkInt >= 23) {
+      final status = await Permission.locationWhenInUse.request();
+      return status.isGranted;
+    }
+
+    return true;
   }
 
-  /// البحث عن أجهزة البلوتوث القريبة
   Future<List<ScanResult>> scanPrinters({int timeoutSeconds = 5}) async {
     final granted = await requestPermissions();
     if (!granted) return [];
@@ -86,20 +164,18 @@ class PrinterService extends ChangeNotifier {
     }
 
     final list = found.values.toList();
-    // تقديم طابعات M110 / Phomemo لأعلى القائمة
     list.sort((a, b) {
       final aName = a.device.platformName.toLowerCase();
       final bName = b.device.platformName.toLowerCase();
-      final aIsM110 = aName.contains('m110') || aName.contains('phomemo');
-      final bIsM110 = bName.contains('m110') || bName.contains('phomemo');
-      if (aIsM110 && !bIsM110) return -1;
-      if (!aIsM110 && bIsM110) return 1;
+      final aMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(aName));
+      final bMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(bName));
+      if (aMatch && !bMatch) return -1;
+      if (!aMatch && bMatch) return 1;
       return aName.compareTo(bName);
     });
     return list;
   }
 
-  /// الاتصال بطابعة البلوتوث واكتشاف قناة الكتابة (خصوصاً M110)
   Future<bool> connect(
     BluetoothDevice device, {
     int timeoutSeconds = 10,
@@ -116,6 +192,8 @@ class PrinterService extends ChangeNotifier {
           await _connectedDevice!.disconnect();
         } catch (_) {}
       }
+
+      _clearConnectionState(notify: false);
 
       await device.connect(
         timeout: Duration(seconds: timeoutSeconds),
@@ -143,9 +221,10 @@ class PrinterService extends ChangeNotifier {
 
       final targetChar = preferredChar ?? fallbackChar;
       if (targetChar == null) {
-        await device.disconnect();
-        _connectedDevice = null;
-        _writeCharacteristic = null;
+        try {
+          await device.disconnect();
+        } catch (_) {}
+        _clearConnectionState(notify: false);
         return false;
       }
 
@@ -155,6 +234,21 @@ class PrinterService extends ChangeNotifier {
       final name = device.platformName.trim().isNotEmpty
           ? device.platformName.trim()
           : 'Phomemo M110';
+
+      _activeProfile = PrinterRegistry.findProfileForDevice(name);
+
+      _connectionSubscription = device.connectionState.listen((state) {
+        if (state == BluetoothConnectionState.disconnected) {
+          if (_connectedDevice?.remoteId == device.remoteId) {
+            final wasUserInitiated = _userInitiatedDisconnect;
+            _clearConnectionState(notify: true);
+            if (!wasUserInitiated && !_reconnecting) {
+              _tryReconnect(device, timeoutSeconds: timeoutSeconds);
+            }
+          }
+        }
+      });
+
       _savedPrinterId = device.remoteId.str;
       _savedPrinterName = name;
 
@@ -164,8 +258,7 @@ class PrinterService extends ChangeNotifier {
 
       return true;
     } catch (_) {
-      _connectedDevice = null;
-      _writeCharacteristic = null;
+      _clearConnectionState(notify: false);
       return false;
     } finally {
       _isBusy = false;
@@ -173,21 +266,46 @@ class PrinterService extends ChangeNotifier {
     }
   }
 
-  /// قطع الاتصال الحالي فقط (مع بقاء الطابعة محفوظة)
+  /// محاولة إعادة الاتصال التلقائي بعد انقطاع غير متوقع.
+  /// 3 محاولات بفاصل 3 ثوانٍ. تفشل بصمت، والمستخدم يستطيع البحث يدوياً.
+  Future<void> _tryReconnect(
+    BluetoothDevice device, {
+    int timeoutSeconds = 10,
+  }) async {
+    if (_reconnecting) return;
+    _reconnecting = true;
+    try {
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        await Future.delayed(const Duration(seconds: 3));
+        if (_disposed) return;
+        if (_connectedDevice != null) break; // عاد الاتصال بطريقة أخرى
+        final ok = await connect(
+          device,
+          timeoutSeconds: timeoutSeconds,
+          showBusy: false,
+        );
+        if (ok) break;
+      }
+    } finally {
+      _reconnecting = false;
+    }
+  }
+
   Future<void> disconnect() async {
     _isBusy = true;
+    _userInitiatedDisconnect = true;
     notifyListeners();
     try {
       await _connectedDevice?.disconnect();
     } catch (_) {}
-    _connectedDevice = null;
-    _writeCharacteristic = null;
+    _clearConnectionState(notify: false);
     _isBusy = false;
+    _userInitiatedDisconnect = false;
     notifyListeners();
   }
 
-  /// نسيان الطابعة المحفوظة وقطع الاتصال
   Future<void> forgetPrinter() async {
+    _userInitiatedDisconnect = true;
     await disconnect();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefPrinterId);
@@ -197,12 +315,12 @@ class PrinterService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// إرسال بايتات للطابعة على دفعات صغيرة لضمان الاستقرار
   Future<bool> writeBytes(Uint8List data) async {
     if (!isConnected) return false;
+    final char = _writeCharacteristic;
+    if (char == null) return false;
     try {
-      const int chunkSize = 128;
-      final char = _writeCharacteristic!;
+      const int chunkSize = 512;
       for (int i = 0; i < data.length; i += chunkSize) {
         final end = (i + chunkSize < data.length) ? i + chunkSize : data.length;
         final chunk = data.sublist(i, end);
@@ -210,30 +328,239 @@ class PrinterService extends ChangeNotifier {
           chunk,
           withoutResponse: char.properties.writeWithoutResponse,
         );
-        await Future.delayed(const Duration(milliseconds: 15));
+        if (end < data.length) {
+          await Future.delayed(const Duration(milliseconds: 5));
+        }
       }
       return true;
     } catch (_) {
+      try {
+        final state = await _connectedDevice?.connectionState.first;
+        if (state == BluetoothConnectionState.disconnected) {
+          _clearConnectionState(notify: true);
+        }
+      } catch (_) {}
       return false;
     }
   }
 
-  /// طباعة اختبار بسيطة لطابعة Phomemo M110
-  Future<bool> printTestLabel({int density = 3}) async {
+  Future<Uint8List> renderStickerMonochrome384x240(
+    List<StickerElementConfig> elements, {
+    int luminanceThreshold = 160,
+  }) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, stickerWidthPx.toDouble(), stickerHeightPx.toDouble()),
+    );
+
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, stickerWidthPx.toDouble(), stickerHeightPx.toDouble()),
+      Paint()..color = const Color(0xFFFFFFFF),
+    );
+
+    for (final el in elements) {
+      if (!el.enabled) continue;
+      final clampedOpacity = el.opacity.clamp(0.0, 1.0);
+      if (clampedOpacity <= 0) continue;
+
+      final paintColor = Color.fromRGBO(0, 0, 0, clampedOpacity);
+
+      if (el.type == 'qr') {
+        if (el.value.trim().isEmpty) continue;
+        final qrCode = QrCode.fromData(
+          data: el.value.trim(),
+          errorCorrectLevel: QrErrorCorrectLevel.M,
+        );
+        final qrImage = QrImage(qrCode);
+        final moduleCount = qrImage.moduleCount;
+        final double qrSize = (88.0 * el.scale.clamp(0.4, 3.0))
+            .clamp(24.0, stickerHeightPx.toDouble() - 16.0);
+        final double moduleSize = qrSize / moduleCount;
+        final double startX = el.x.clamp(0.0, stickerWidthPx - qrSize);
+        final double startY = el.y.clamp(0.0, stickerHeightPx - qrSize);
+
+        canvas.drawRect(
+          Rect.fromLTWH(startX - 2, startY - 2, qrSize + 4, qrSize + 4),
+          Paint()..color = const Color(0xFFFFFFFF),
+        );
+
+        final modulePaint = Paint()..color = paintColor;
+        for (int row = 0; row < moduleCount; row++) {
+          for (int col = 0; col < moduleCount; col++) {
+            if (qrImage.isDark(row, col)) {
+              canvas.drawRect(
+                Rect.fromLTWH(
+                  startX + col * moduleSize,
+                  startY + row * moduleSize,
+                  moduleSize + 0.35,
+                  moduleSize + 0.35,
+                ),
+                modulePaint,
+              );
+            }
+          }
+        }
+      } else {
+        if (el.value.trim().isEmpty) continue;
+        final double fontSize = (22.0 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0);
+        final textPainter = TextPainter(
+          text: TextSpan(
+            text: el.value.trim(),
+            style: TextStyle(
+              color: paintColor,
+              fontSize: fontSize,
+              fontWeight: el.isBold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          textDirection: TextDirection.rtl,
+          maxLines: 2,
+          ellipsis: '...',
+        )..layout(maxWidth: math.max(40.0, stickerWidthPx - el.x.clamp(0.0, stickerWidthPx - 40.0)));
+
+        textPainter.paint(
+          canvas,
+          Offset(
+            el.x.clamp(0.0, math.max(0.0, stickerWidthPx - textPainter.width)),
+            el.y.clamp(0.0, math.max(0.0, stickerHeightPx - textPainter.height)),
+          ),
+        );
+      }
+    }
+
+    final picture = recorder.endRecording();
+    final ui.Image image = await picture.toImage(stickerWidthPx, stickerHeightPx);
+    final ByteData? rgbaData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    image.dispose();
+
+    final Uint8List monoBytes = Uint8List(bytesPerRow * stickerHeightPx);
+    if (rgbaData == null) return monoBytes;
+
+    final Uint8List rgba = rgbaData.buffer.asUint8List();
+    for (int y = 0; y < stickerHeightPx; y++) {
+      for (int xByte = 0; xByte < bytesPerRow; xByte++) {
+        int byteVal = 0;
+        for (int bit = 0; bit < 8; bit++) {
+          final int x = xByte * 8 + bit;
+          final int idx = (y * stickerWidthPx + x) * 4;
+          final int r = rgba[idx];
+          final int g = rgba[idx + 1];
+          final int b = rgba[idx + 2];
+          final int a = rgba[idx + 3];
+
+          final double lum = (0.299 * r + 0.587 * g + 0.114 * b) * (a / 255.0) +
+              255.0 * (1.0 - a / 255.0);
+
+          if (lum < luminanceThreshold) {
+            byteVal |= (1 << (7 - bit));
+          }
+        }
+        monoBytes[y * bytesPerRow + xByte] = byteVal;
+      }
+    }
+
+    return monoBytes;
+  }
+
+  /// طباعة ملصق فعلي عبر قائمة العناصر والكثافة (1..15).
+  /// يطبّق خيارات القلب من القالب المحفوظ قبل إرسال البايتات.
+  Future<bool> printStickerElements(
+    List<StickerElementConfig> elements, {
+    int density = 8,
+  }) async {
     if (!isConnected) return false;
+    if (_isPrinting) return false; // منع تراكب طبعات متتالية
 
-    final clampedDensity = density.clamp(1, 5);
-    final List<int> bytes = [
-      0x1B, 0x40, // Initialize
-      0x1B, 0x4E, 0x04, clampedDensity, // Density (1..5)
-      0x1F, 0x11, 0x02, 0x04, // M110 header
-      0x1D, 0x76, 0x30, 0x00, // Raster bit image
-      0x30, 0x00, // Width: 48 bytes (384 dots)
-      0x14, 0x00, // Height: 20 lines
-      ...List.filled(48 * 20, 0xFF), // شريط اختبار
-      0x1B, 0x64, 0x02, // Feed paper
-    ];
+    _isPrinting = true;
+    notifyListeners();
+    try {
+      final profile = _activeProfile ?? PrinterRegistry.defaultProfile;
+      final clampedDensity = density.clamp(profile.densityMin, profile.densityMax);
+      final mono = await renderStickerMonochrome384x240(elements);
+      final payload = profile.buildPrintCommand(
+        bitmapBytes: mono,
+        density: clampedDensity,
+      );
+      return await writeBytes(payload);
+    } finally {
+      _isPrinting = false;
+      notifyListeners();
+    }
+  }
 
-    return writeBytes(Uint8List.fromList(bytes));
+  /// طباعة ملصق اختبار 50mm x 30mm بالكثافة المحددة (1..15).
+  /// لا يطبّق القلب — ملصق اختبار داخلي.
+  Future<bool> printTestLabel({int density = 8}) async {
+    if (!isConnected) return false;
+    if (_isPrinting) return false;
+
+    _isPrinting = true;
+    notifyListeners();
+    try {
+      final profile = _activeProfile ?? PrinterRegistry.defaultProfile;
+      final clampedDensity = density.clamp(profile.densityMin, profile.densityMax);
+      final testElements = <StickerElementConfig>[
+        const StickerElementConfig(
+          id: 'qr_test',
+          type: 'qr',
+          value: 'TEST-M110',
+          enabled: true,
+          x: 16,
+          y: 36,
+          scale: 1.5,
+          opacity: 1.0,
+        ),
+        const StickerElementConfig(
+          id: 'store_test',
+          type: 'storeName',
+          value: 'تاجر أمازون',
+          enabled: true,
+          x: 160,
+          y: 36,
+          scale: 1.15,
+          opacity: 1.0,
+          isBold: true,
+        ),
+        StickerElementConfig(
+          id: 'serial_test',
+          type: 'serialNumber',
+          value: '50x30mm • D:$clampedDensity',
+          enabled: true,
+          x: 160,
+          y: 88,
+          scale: 0.95,
+          opacity: 1.0,
+          isBold: false,
+        ),
+        const StickerElementConfig(
+          id: 'price_test',
+          type: 'price',
+          value: '25000',
+          enabled: true,
+          x: 160,
+          y: 136,
+          scale: 1.25,
+          opacity: 1.0,
+          isBold: true,
+        ),
+      ];
+
+      final mono = await renderStickerMonochrome384x240(testElements);
+      final payload = profile.buildPrintCommand(
+        bitmapBytes: mono,
+        density: clampedDensity,
+      );
+      return await writeBytes(payload);
+    } finally {
+      _isPrinting = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _connectionSubscription?.cancel();
+    super.dispose();
   }
 }
