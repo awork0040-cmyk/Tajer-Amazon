@@ -61,7 +61,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         content: Text(message),
         backgroundColor: color,
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
+        duration: const Duration(seconds: 6),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
@@ -127,7 +127,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     if (ok) {
       _showSnackBar('تم إرسال ملصق الاختبار بنجاح', Colors.green);
     } else {
-      _showSnackBar('فشل إرسال الاختبار، تحقق من اتصال الطابعة', Colors.red);
+      _showSnackBar('فشل الإرسال: ${service.lastError ?? "غير معروف"}', Colors.red);
     }
   }
 

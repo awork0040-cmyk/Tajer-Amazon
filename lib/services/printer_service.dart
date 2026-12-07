@@ -315,25 +315,36 @@ class PrinterService extends ChangeNotifier {
     notifyListeners();
   }
 
+  String? _lastError;
+  String? get lastError => _lastError;
+
   Future<bool> writeBytes(Uint8List data) async {
-    if (!isConnected) return false;
+    _lastError = null;
     final char = _writeCharacteristic;
-    if (char == null) return false;
+    final device = _connectedDevice;
+    if (!isConnected || char == null || device == null) {
+      _lastError = 'الطابعة غير متصلة';
+      return false;
+    }
     try {
-      const int chunkSize = 512;
+      // حجم القطعة حسب ما يقبله الاتصال فعلاً
+      int chunkSize = device.mtuNow - 3;
+      if (chunkSize < 20) chunkSize = 20;
+      if (chunkSize > 180) chunkSize = 180;
+      final withoutResponse = char.properties.writeWithoutResponse;
       for (int i = 0; i < data.length; i += chunkSize) {
         final end = (i + chunkSize < data.length) ? i + chunkSize : data.length;
-        final chunk = data.sublist(i, end);
         await char.write(
-          chunk,
-          withoutResponse: char.properties.writeWithoutResponse,
+          data.sublist(i, end),
+          withoutResponse: withoutResponse,
         );
         if (end < data.length) {
           await Future.delayed(const Duration(milliseconds: 5));
         }
       }
       return true;
-    } catch (_) {
+    } catch (e) {
+      _lastError = e.toString();
       try {
         final state = await _connectedDevice?.connectionState.first;
         if (state == BluetoothConnectionState.disconnected) {
