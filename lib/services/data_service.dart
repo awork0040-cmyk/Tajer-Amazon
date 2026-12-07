@@ -115,6 +115,7 @@ class DataService extends ChangeNotifier {
   int _shelvesPerBatch = 50;
   SortMethod _sortMethod = SortMethod.alphabetical;
   int _serialCounter = 1050;
+  final Set<String> _retiredSerials = {};
   int _idCounter = 100;
   bool _initialized = false;
   static const int _maxBatches = 5;
@@ -788,6 +789,19 @@ class DataService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// هل هذا رقم ستيكر قديم استُبدل بعد تعديل السعر؟
+  bool isRetiredSerial(String serial) => _retiredSerials.contains(serial);
+
+  /// الأرقام القديمة الملغاة (للنسخ الاحتياطي).
+  Set<String> get retiredSerials => Set.unmodifiable(_retiredSerials);
+
+  int _serialNumberOf(String serial) {
+    final i = serial.lastIndexOf('-');
+    return int.tryParse(i >= 0 ? serial.substring(i + 1) : serial) ?? 0;
+  }
+
+    /// الرقم التسلسلي القادم بدون حفظ (للمعاينة فقط)
+  String peekNextSerial() => 'TA1-${_serialCounter + 1}';
   Operation? addOperation({required String customerId, required int amount, bool isGift = false}) {
     final idx = _customers.indexWhere((c) => c.id == customerId);
     if (idx == -1) return null;
@@ -861,9 +875,9 @@ class DataService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateOperation(String oldOpId, {required int newAmount, String? newCustomerId}) {
+  Operation? updateOperation(String oldOpId, {required int newAmount, String? newCustomerId}) {
     final idx = _operations.indexWhere((o) => o.id == oldOpId);
-    if (idx == -1) return;
+    if (idx == -1) return null;
     final oldOp = _operations.removeAt(idx);
     final custId = newCustomerId ?? oldOp.customerId;
     final custIdx = _customers.indexWhere((c) => c.id == custId);
@@ -876,6 +890,13 @@ class DataService extends ChangeNotifier {
       customerName: custName,
       amount: newAmount,
     );
+
+    // تعديل السعر: رقم جديد، والرقم القديم يُلغى نهائياً
+    if (newAmount != oldOp.amount) {
+      _serialCounter++;
+      _retiredSerials.add(oldOp.serial);
+      updated = updated.copyWith(serial: 'TA1-$_serialCounter');
+    }
 
     if (custId != oldOp.customerId) {
       // نقل الطلب لعميل آخر: ينضم إلى مجموعة ذلك العميل المفتوحة في نفس المرحلة.
@@ -893,6 +914,7 @@ class DataService extends ChangeNotifier {
     _recalculateStatsForCustomer(oldOp.customerId);
     if (custId != oldOp.customerId) _recalculateStatsForCustomer(custId);
     notifyListeners();
+    return updated;
   }
 
   List<Operation> getRecentOperations() {
@@ -1410,6 +1432,7 @@ class DataService extends ChangeNotifier {
     required String whatsappTemplate,
     Map<String, DateTime>? groupStarts,
     Map<String, OperationStatus>? previousStatuses,
+    Set<String>? retiredSerials,
   }) async {
     _customers.clear();
     _customers.addAll(customers);
@@ -1430,6 +1453,19 @@ class DataService extends ChangeNotifier {
     // يحافظ على المفاتيح والتواريخ المحفوظة، ويملأ الناقص فقط (نسخ قديمة)،
     // ويعيد بناء مرآة _operationBatchMap من readyGroupKey.
     _migrateGroups();
+
+    _retiredSerials.clear();
+    if (retiredSerials != null) _retiredSerials.addAll(retiredSerials);
+    int maxSerial = _serialCounter;
+    for (final o in [..._operations, ..._deletedOperations]) {
+      final n = _serialNumberOf(o.serial);
+      if (n > maxSerial) maxSerial = n;
+    }
+    for (final s in _retiredSerials) {
+      final n = _serialNumberOf(s);
+      if (n > maxSerial) maxSerial = n;
+    }
+    _serialCounter = maxSerial;
 
     if (storeName.isNotEmpty) _storeName = storeName;
     if (whatsappTemplate.isNotEmpty) _whatsappTemplate = whatsappTemplate;

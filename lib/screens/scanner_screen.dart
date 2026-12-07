@@ -265,6 +265,10 @@ class _ScannerScreenState extends State<ScannerScreen>
 
     // 5. الصيغة سليمة — ابحث عن العملية
     final serial = decoded.serial!;
+    if (DataService.instance.isRetiredSerial(serial)) {
+      _handleInvalidScan(message: 'ستيكر محذوف، استبدل بستيكر جديد');
+      return;
+    }
     final op = DataService.instance.getOperationBySerial(serial);
 
     if (op == null) {

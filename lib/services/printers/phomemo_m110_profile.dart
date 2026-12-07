@@ -47,20 +47,21 @@ class PhomemoM110Profile extends PrinterProfile {
     required int density,
   }) {
     final clamped = density.clamp(densityMin, densityMax);
-
-    final header = 'SIZE 50 mm,30 mm\r\n'
-        'GAP 2 mm,0\r\n'
-        'DIRECTION 1\r\n'
-        'REFERENCE 0,0\r\n'
-        'DENSITY $clamped\r\n'
-        'CLS\r\n'
-        'BITMAP 0,0,$bytesPerRow,$heightPx,1,';
-    const footer = '\r\nPRINT 1,1\r\n';
+    final width = bytesPerRow;
+    final rows = heightPx;
 
     final builder = BytesBuilder(copy: false);
-    builder.add(header.codeUnits);
-    builder.add(bitmapBytes);
-    builder.add(footer.codeUnits);
+    builder.add([0x1B, 0x4E, 0x0D, 0x05]); // السرعة 5 (الأسرع)
+    builder.add([0x1B, 0x4E, 0x04, clamped]); // الغمقان
+    builder.add([0x1F, 0x11, 0x0A]); // ورق ملصقات بفواصل
+    builder.add([
+      0x1D, 0x76, 0x30, 0x00,
+      width & 0xFF, (width >> 8) & 0xFF,
+      rows & 0xFF, (rows >> 8) & 0xFF,
+    ]); // ترويسة الصورة
+    builder.add(bitmapBytes); // الصورة نفسها
+    builder.add([0x1F, 0xF0, 0x05, 0x00]); // إنهاء
+    builder.add([0x1F, 0xF0, 0x03, 0x00]); // سحب الورق للستيكر الجاي
     return builder.toBytes();
   }
 }

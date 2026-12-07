@@ -42,7 +42,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     });
 
     await PrinterService.instance.loadSavedPrinter(
-      autoConnect: true,
+      autoConnect: !PrinterService.instance.isConnected,
       timeoutSeconds: _timeout.toInt(),
     );
   }

@@ -244,6 +244,8 @@ class BackupService {
       // الحالات السابقة للعمليات المحذوفة (للاستعادة إلى الحالة الصحيحة)
       'previous_statuses':
           ds.previousStatuses.map((k, v) => MapEntry(k, v.index)),
+      // الأرقام التسلسلية القديمة الملغاة (بعد تعديل السعر)
+      'retired_serials': ds.retiredSerials.toList(),
     };
 
     final jsonStr = const JsonEncoder.withIndent('  ').convert(data);
@@ -384,6 +386,7 @@ class BackupService {
     String whatsappTemplate;
     Map<String, DateTime>? groupStarts;
     Map<String, OperationStatus>? previousStatuses;
+    Set<String>? retiredSerials;
 
     try {
       customers = (json['customers'] as List)
@@ -421,6 +424,10 @@ class BackupService {
         });
         previousStatuses = psMap;
       }
+      final rs = json['retired_serials'];
+      if (rs is List) {
+        retiredSerials = rs.map((e) => e.toString()).toSet();
+      }
     } catch (_) {
       return RestoreResult.failure('بيانات الملف غير متوافقة مع هذا الإصدار');
     }
@@ -435,6 +442,7 @@ class BackupService {
       whatsappTemplate: whatsappTemplate,
       groupStarts: groupStarts,
       previousStatuses: previousStatuses,
+      retiredSerials: retiredSerials,
     );
 
     if (!ok) {

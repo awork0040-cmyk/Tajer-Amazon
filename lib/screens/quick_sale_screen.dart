@@ -45,6 +45,9 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     _printerConnected = PrinterService.instance.isConnected;
     PrinterService.instance.addListener(_onPrinterChanged);
     TemplateService.instance.load();
+        if (!PrinterService.instance.isConnected) {
+      PrinterService.instance.loadSavedPrinter(autoConnect: true);
+        }
   }
 
   void _onPrinterChanged() {
@@ -280,15 +283,67 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   // ─────────────────────────────────────────────────────────
   Future<void> _onSaveAndPrint() async {
     if (!_canSave) return;
+
+    // الطابعة لازم تكون متصلة قبل أي حفظ
+    if (!PrinterService.instance.isConnected) {
+      if (_isGift) setState(() => _isGift = false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('الطابعة غير متصلة'),
+        backgroundColor: Colors.red,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'الإعدادات',
+          textColor: Colors.white,
+          onPressed: _openPrinterSettings,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+      return;
+    }
+
     setState(() => _isSaving = true);
 
     final wasGift = _isGift;
     final amountValue = int.tryParse(_amount) ?? 0;
-    final customerName = _exactMatchCustomer!.primaryName;
+    final customer = _exactMatchCustomer!;
     final storeName = DataService.instance.getStoreName();
 
+    final prefs = await SharedPreferences.getInstance();
+    final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
+    final printMethod = prefs.getInt('printer_print_method') ?? 0;
+    await TemplateService.instance.load();
+
+    // وضع المعاينة: نعرض الستيكر قبل الحفظ
+    if (printMethod == 1) {
+      final previewSerial = DataService.instance.peekNextSerial();
+      final previewElements = TemplateService.instance.buildElementsForOperation(
+        serial: previewSerial,
+        customerName: customer.primaryName,
+        amount: amountValue,
+        storeName: storeName,
+        isGift: wasGift,
+      );
+      final approved = await _showPreviewDialog(previewElements, previewSerial);
+      if (!mounted) return;
+      if (approved != true) {
+        // إلغاء: ما ينحفظ شي والحقول تتفرغ
+        setState(() {
+          _amount = '0';
+          _nameController.clear();
+          _exactMatchCustomer = null;
+          _isGift = false;
+          _showSuggestions = false;
+          _isSaving = false;
+        });
+        return;
+      }
+    }
+
+    // الحفظ
     final op = DataService.instance.addOperation(
-      customerId: _exactMatchCustomer!.id,
+      customerId: customer.id,
       amount: amountValue,
       isGift: wasGift,
     );
@@ -307,42 +362,21 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       return;
     }
 
-    _showSnackBar('تم الحفظ بنجاح', const Color(0xFF3FB950));
-
-    final prefs = await SharedPreferences.getInstance();
-    final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
-    final printMethod = prefs.getInt('printer_print_method') ?? 0;
-
-    await TemplateService.instance.load();
+    // الطباعة بالرقم الفعلي
     final elements = TemplateService.instance.buildElementsForOperation(
       serial: op.serial,
-      customerName: customerName,
+      customerName: customer.primaryName,
       amount: amountValue,
       storeName: storeName,
       isGift: wasGift,
     );
-
-    if (!mounted) {
-      setState(() => _isSaving = false);
-      return;
-    }
-
-    if (printMethod == 1) {
-      await _showPreviewDialog(elements, density, op.serial);
-    } else {
-      if (!PrinterService.instance.isConnected) {
-        _showSnackBar('العملية حُفظت. الطابعة غير متصلة.', const Color(0xFFD29922));
-      } else {
-        final ok = await PrinterService.instance.printStickerElements(elements, density: density);
-        if (!mounted) return;
-        _showSnackBar(
-          ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة، تحقق من الطابعة',
-          ok ? const Color(0xFF3FB950) : Colors.red,
-        );
-      }
-    }
-
-    if (mounted) setState(() => _isSaving = false);
+    final ok = await PrinterService.instance.printStickerElements(elements, density: density);
+    if (!mounted) return;
+    _showSnackBar(
+      ok ? 'تم الحفظ والطباعة' : 'تم الحفظ، لكن فشلت الطباعة',
+      ok ? const Color(0xFF3FB950) : Colors.red,
+    );
+    setState(() => _isSaving = false);
   }
 
   Future<ui.Image?> _buildPreviewImage(Uint8List mono) async {
@@ -368,16 +402,15 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     return completer.future;
   }
 
-  Future<void> _showPreviewDialog(
+  Future<bool?> _showPreviewDialog(
     List<StickerElementConfig> elements,
-    int density,
     String serial,
   ) async {
     final mono = await PrinterService.instance.renderStickerMonochrome384x240(elements);
     final img = await _buildPreviewImage(mono);
-    if (!mounted || img == null) return;
+    if (!mounted || img == null) return false;
 
-    await showDialog(
+    return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: kSurfaceColor,
@@ -408,27 +441,15 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
             children: [
               Expanded(
                 child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
+                  onPressed: () => Navigator.pop(ctx, false),
                   style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                  child: const Text('إغلاق', style: TextStyle(color: kTextSecondary, fontSize: 14)),
+                  child: const Text('إلغاء', style: TextStyle(color: kTextSecondary, fontSize: 14)),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    if (!PrinterService.instance.isConnected) {
-                      _showSnackBar('الطابعة غير متصلة', Colors.red);
-                      return;
-                    }
-                    final ok = await PrinterService.instance.printStickerElements(elements, density: density);
-                    if (!mounted) return;
-                    _showSnackBar(
-                      ok ? 'تمت الطباعة بنجاح' : 'فشلت الطباعة',
-                      ok ? const Color(0xFF3FB950) : Colors.red,
-                    );
-                  },
+                  onPressed: () => Navigator.pop(ctx, true),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: kPrimaryDark,
                     foregroundColor: Colors.white,
