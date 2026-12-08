@@ -201,6 +201,7 @@ class PrinterService extends ChangeNotifier {
       );
 
       final services = await device.discoverServices();
+      final List<String> writableList = [];
       BluetoothCharacteristic? preferredChar;
       BluetoothCharacteristic? fallbackChar;
 
@@ -209,6 +210,7 @@ class PrinterService extends ChangeNotifier {
           final uuid = char.uuid.toString().toLowerCase();
           final canWrite = char.properties.write || char.properties.writeWithoutResponse;
           if (!canWrite) continue;
+          writableList.add(uuid);
 
           if (uuid.contains('ff02') || uuid.contains('2af1')) {
             preferredChar = char;
@@ -230,6 +232,7 @@ class PrinterService extends ChangeNotifier {
 
       _connectedDevice = device;
       _writeCharacteristic = targetChar;
+      _channelInfo = 'الباب المستخدم: ${targetChar.uuid.toString()}\nكل الأبواب القابلة للكتابة: ${writableList.join(' , ')}\nإرسال بدون رد: ${targetChar.properties.writeWithoutResponse}';
 
       final name = device.platformName.trim().isNotEmpty
           ? device.platformName.trim()
@@ -317,6 +320,8 @@ class PrinterService extends ChangeNotifier {
 
   String? _lastError;
   String? get lastError => _lastError;
+  String? _channelInfo;
+  String? get channelInfo => _channelInfo;
 
   Future<bool> writeBytes(Uint8List data) async {
     _lastError = null;

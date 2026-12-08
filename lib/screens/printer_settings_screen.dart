@@ -125,7 +125,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     setState(() => _isTestingPrint = false);
 
     if (ok) {
-      _showSnackBar('تم إرسال ملصق الاختبار بنجاح', Colors.green);
+      _showSnackBar('تم إرسال ملصق الاختبار بنجاح\n${service.channelInfo ?? ""}', Colors.green);
     } else {
       _showSnackBar('فشل الإرسال: ${service.lastError ?? "غير معروف"}', Colors.red);
     }
