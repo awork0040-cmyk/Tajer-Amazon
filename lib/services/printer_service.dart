@@ -504,6 +504,134 @@ class PrinterService extends ChangeNotifier {
     }
   }
 
+  /// تجارب تشخيص: تطبع 6 ملصقات بـ 6 طرق مختلفة، على كل ملصق رمز (T1..T6).
+  Future<String> runPrintDiagnostics({int density = 8}) async {
+    final char = _writeCharacteristic;
+    final device = _connectedDevice;
+    if (!isConnected || char == null || device == null) {
+      return 'الطابعة غير متصلة';
+    }
+    if (_isPrinting) return 'الطابعة مشغولة';
+
+    _isPrinting = true;
+    notifyListeners();
+    final log = StringBuffer();
+    try {
+      final d = density.clamp(1, 15);
+      final header = Uint8List.fromList(
+          [0x1B, 0x4E, 0x0D, 0x05, 0x1B, 0x4E, 0x04, d, 0x1F, 0x11, 0x0A]);
+      final headerNoMedia =
+          Uint8List.fromList([0x1B, 0x4E, 0x0D, 0x05, 0x1B, 0x4E, 0x04, d]);
+      final footer =
+          Uint8List.fromList([0x1F, 0xF0, 0x05, 0x00, 0x1F, 0xF0, 0x03, 0x00]);
+      final wake = Uint8List.fromList([0x1B, 0x40]);
+
+      Future<Uint8List> raster(String label) async {
+        final mono = await renderStickerMonochrome384x240([
+          StickerElementConfig(
+            id: 'diag',
+            type: 'storeName',
+            value: label,
+            x: 30,
+            y: 60,
+            scale: 3.0,
+            isBold: true,
+          ),
+        ]);
+        final head = Uint8List.fromList([
+          0x1D, 0x76, 0x30, 0x00,
+          bytesPerRow & 0xFF, (bytesPerRow >> 8) & 0xFF,
+          stickerHeightPx & 0xFF, (stickerHeightPx >> 8) & 0xFF,
+        ]);
+        return Uint8List.fromList([...head, ...mono]);
+      }
+
+      Future<String?> send(Uint8List data,
+          {int chunk = 128, int delayMs = 20, bool? noResp}) async {
+        try {
+          final wo = noResp ?? char.properties.writeWithoutResponse;
+          for (int i = 0; i < data.length; i += chunk) {
+            final end = (i + chunk < data.length) ? i + chunk : data.length;
+            await char.write(data.sublist(i, end), withoutResponse: wo);
+            await Future.delayed(Duration(milliseconds: delayMs));
+          }
+          return null;
+        } catch (e) {
+          return e.toString();
+        }
+      }
+
+      Future<String?> threeBatch(String label,
+          {int pauseMs = 300,
+          bool withWake = false,
+          Uint8List? hdr,
+          bool? noResp}) async {
+        String? e;
+        if (withWake) {
+          e = await send(wake, noResp: noResp);
+          if (e != null) return e;
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+        e = await send(hdr ?? header, noResp: noResp);
+        if (e != null) return e;
+        await Future.delayed(Duration(milliseconds: pauseMs));
+        e = await send(await raster(label), noResp: noResp);
+        if (e != null) return e;
+        await Future.delayed(Duration(milliseconds: pauseMs));
+        return await send(footer, noResp: noResp);
+      }
+
+      Future<void> step(
+          int n, String title, Future<String?> Function() body) async {
+        final err = await body();
+        log.writeln('$n) $title: ${err == null ? "أُرسلت" : "فشلت: $err"}');
+        await Future.delayed(const Duration(seconds: 5));
+      }
+
+      await step(1, 'ثلاث دفعات مع وقفات', () => threeBatch('T1'));
+
+      await step(2, 'دفعة وحدة بطيئة', () async {
+        final all = Uint8List.fromList(
+            [...header, ...(await raster('T2')), ...footer]);
+        return await send(all, chunk: 100, delayMs: 30);
+      });
+
+      await step(3, 'أمر إيقاظ + وقفات طويلة',
+          () => threeBatch('T3', pauseMs: 800, withWake: true));
+
+      await step(4, 'مع الاستماع للقناة ff03', () async {
+        try {
+          final services = await device.discoverServices();
+          for (final s in services) {
+            for (final c in s.characteristics) {
+              if (c.uuid.toString().toLowerCase().contains('ff03') &&
+                  c.properties.notify) {
+                await c.setNotifyValue(true);
+              }
+            }
+          }
+        } catch (e) {
+          log.writeln('   (تعذر الاستماع: $e)');
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
+        return await threeBatch('T4');
+      });
+
+      await step(5, 'بدون أمر نوع الورق',
+          () => threeBatch('T5', hdr: headerNoMedia));
+
+      await step(6, 'إرسال مع رد', () async {
+        if (!char.properties.write) return 'غير مدعوم من الطابعة';
+        return await threeBatch('T6', noResp: false);
+      });
+
+      return log.toString();
+    } finally {
+      _isPrinting = false;
+      notifyListeners();
+    }
+  }
+
   /// طباعة ملصق اختبار 50mm x 30mm بالكثافة المحددة (1..15).
   /// لا يطبّق القلب — ملصق اختبار داخلي.
   Future<bool> printTestLabel({int density = 8}) async {

@@ -120,15 +120,24 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     if (_isTestingPrint) return;
 
     setState(() => _isTestingPrint = true);
-    final ok = await service.printTestLabel(density: _density.toInt());
+    final report =
+        await service.runPrintDiagnostics(density: _density.toInt());
     if (!mounted) return;
     setState(() => _isTestingPrint = false);
 
-    if (ok) {
-      _showSnackBar('تم إرسال ملصق الاختبار بنجاح\n${service.channelInfo ?? ""}', Colors.green);
-    } else {
-      _showSnackBar('فشل الإرسال: ${service.lastError ?? "غير معروف"}', Colors.red);
-    }
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('نتيجة التجارب'),
+        content: SingleChildScrollView(child: SelectableText(report)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('تم'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _forgetPrinter() async {
