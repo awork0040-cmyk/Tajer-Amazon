@@ -4,7 +4,7 @@ name: Build Tajer APK
 on:
   push:
     branches:
-      - apk-build
+      - main
   workflow_dispatch:
 
 permissions:
