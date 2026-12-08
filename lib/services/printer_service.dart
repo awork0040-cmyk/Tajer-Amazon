@@ -232,6 +232,18 @@ class PrinterService extends ChangeNotifier {
 
       _connectedDevice = device;
       _writeCharacteristic = targetChar;
+      // الاستماع للقناة ff03: مطلوب حتى تقبل الطابعة الأوامر
+      try {
+        for (final s in services) {
+          for (final c in s.characteristics) {
+            if (c.uuid.toString().toLowerCase().contains('ff03') &&
+                c.properties.notify) {
+              await c.setNotifyValue(true);
+            }
+          }
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
+      } catch (_) {}
       _channelInfo = 'الباب المستخدم: ${targetChar.uuid.toString()}\nكل الأبواب القابلة للكتابة: ${writableList.join(' , ')}\nإرسال بدون رد: ${targetChar.properties.writeWithoutResponse}';
 
       final name = device.platformName.trim().isNotEmpty
