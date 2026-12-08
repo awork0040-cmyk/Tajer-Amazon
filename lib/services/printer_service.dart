@@ -335,7 +335,11 @@ class PrinterService extends ChangeNotifier {
   String? _channelInfo;
   String? get channelInfo => _channelInfo;
 
-  Future<bool> writeBytes(Uint8List data) async {
+  Future<bool> writeBytes(
+    Uint8List data, {
+    int headLen = 0,
+    int tailLen = 0,
+  }) async {
     _lastError = null;
     final char = _writeCharacteristic;
     final device = _connectedDevice;
@@ -344,20 +348,39 @@ class PrinterService extends ChangeNotifier {
       return false;
     }
     try {
-      // حجم القطعة حسب ما يقبله الاتصال فعلاً
-      int chunkSize = device.mtuNow - 3;
-      if (chunkSize < 20) chunkSize = 20;
-      if (chunkSize > 180) chunkSize = 180;
-      final withoutResponse = char.properties.writeWithoutResponse;
-      for (int i = 0; i < data.length; i += chunkSize) {
-        final end = (i + chunkSize < data.length) ? i + chunkSize : data.length;
-        await char.write(
-          data.sublist(i, end),
-          withoutResponse: withoutResponse,
-        );
-        if (end < data.length) {
-          await Future.delayed(const Duration(milliseconds: 5));
+      // الاستماع لـ ff03 قبل كل طباعة (مثل التجربة الناجحة T4)
+      final services = await device.discoverServices();
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          if (c.uuid.toString().toLowerCase().contains('ff03') &&
+              c.properties.notify) {
+            await c.setNotifyValue(true);
+          }
         }
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      final withoutResponse = char.properties.writeWithoutResponse;
+
+      Future<void> sendPart(Uint8List part) async {
+        for (int i = 0; i < part.length; i += 128) {
+          final end = (i + 128 < part.length) ? i + 128 : part.length;
+          await char.write(
+            part.sublist(i, end),
+            withoutResponse: withoutResponse,
+          );
+          await Future.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      if (headLen > 0 && tailLen > 0 && data.length > headLen + tailLen) {
+        await sendPart(data.sublist(0, headLen));
+        await Future.delayed(const Duration(milliseconds: 300));
+        await sendPart(data.sublist(headLen, data.length - tailLen));
+        await Future.delayed(const Duration(milliseconds: 300));
+        await sendPart(data.sublist(data.length - tailLen));
+      } else {
+        await sendPart(data);
       }
       return true;
     } catch (e) {
@@ -509,7 +532,7 @@ class PrinterService extends ChangeNotifier {
         bitmapBytes: mono,
         density: clampedDensity,
       );
-      return await writeBytes(payload);
+      return await writeBytes(payload, headLen: 11, tailLen: 8);
     } finally {
       _isPrinting = false;
       notifyListeners();
@@ -706,7 +729,7 @@ class PrinterService extends ChangeNotifier {
         bitmapBytes: mono,
         density: clampedDensity,
       );
-      return await writeBytes(payload);
+      return await writeBytes(payload, headLen: 11, tailLen: 8);
     } finally {
       _isPrinting = false;
       notifyListeners();
