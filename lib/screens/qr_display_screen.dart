@@ -41,6 +41,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen>
     _scannerController = MobileScannerController(
       facing: CameraFacing.back,
       torchEnabled: false,
+      autoStart: false,
       detectionSpeed: DetectionSpeed.normal,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -67,7 +68,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen>
         _permissionChecked = true;
       });
       try {
-        await _scannerController.start();
+        await _startWithRetry();
       } catch (_) {}
     } else {
       setState(() {
@@ -91,8 +92,20 @@ class _QrDisplayScreenState extends State<QrDisplayScreen>
     });
     if (status.isGranted) {
       try {
-        await _scannerController.start();
+        await _startWithRetry();
       } catch (_) {}
+    }
+  }
+
+  Future<void> _startWithRetry() async {
+    for (int i = 0; i < 4; i++) {
+      try {
+        await _scannerController.start();
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
     }
   }
 

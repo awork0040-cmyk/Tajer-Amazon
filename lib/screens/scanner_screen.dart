@@ -43,6 +43,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     _controller = MobileScannerController(
       facing: CameraFacing.back,
       torchEnabled: false,
+      autoStart: false,
       formats: const [BarcodeFormat.qrCode],
       detectionSpeed: DetectionSpeed.unrestricted,
     );
@@ -85,7 +86,7 @@ class _ScannerScreenState extends State<ScannerScreen>
         _permissionChecked = true;
       });
       try {
-        await _controller.start();
+        await _startWithRetry();
       } catch (_) {}
     } else {
       setState(() {
@@ -109,8 +110,20 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
     if (status.isGranted) {
       try {
-        await _controller.start();
+        await _startWithRetry();
       } catch (_) {}
+    }
+  }
+
+  Future<void> _startWithRetry() async {
+    for (int i = 0; i < 4; i++) {
+      try {
+        await _controller.start();
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
     }
   }
 

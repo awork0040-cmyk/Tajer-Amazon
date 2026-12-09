@@ -1,6 +1,6 @@
 #!/bin/sh
 # This is a generated file; do not edit or check into version control.
-export "FLUTTER_ROOT=/data/data/com.termux/files/usr/opt/flutter"
+export "FLUTTER_ROOT=/data/data/com.termux/files/home/flutter_3.47.9/flutter"
 export "FLUTTER_APPLICATION_PATH=/data/data/com.termux/files/home/tajer_amazon"
 export "FLUTTER_FRAMEWORK_SWIFT_PACKAGE_PATH=/data/data/com.termux/files/home/tajer_amazon/macos/Flutter/ephemeral/Packages/.packages/FlutterFramework"
 export "COCOAPODS_PARALLEL_CODE_SIGN=true"
