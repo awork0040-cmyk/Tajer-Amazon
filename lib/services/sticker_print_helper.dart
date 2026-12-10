@@ -8,6 +8,7 @@ import '../models/operation_model.dart';
 import 'data_service.dart';
 import 'printer_service.dart';
 import 'template_service.dart';
+import 'sticker_size.dart';
 
 class StickerPrintHelper {
   StickerPrintHelper._();
@@ -28,7 +29,7 @@ class StickerPrintHelper {
 
     final prefs = await SharedPreferences.getInstance();
     final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
-    final printMethod = prefs.getInt('printer_print_method') ?? 0;
+    final printMethod = prefs.getInt('printer_print_method') ?? 1;
     await TemplateService.instance.load();
 
     final customerName =
@@ -45,7 +46,7 @@ class StickerPrintHelper {
 
     if (printMethod == 1) {
       final mono = await printer.renderStickerMonochrome384x240(elements);
-      final img = await _toImage(mono);
+      final img = await printer.monoToPreviewImage(mono);
       if (!context.mounted) return;
       final ok = await _confirmDialog(context, op.serial, image: img);
       if (ok != true) return;
@@ -74,27 +75,6 @@ class StickerPrintHelper {
     ));
   }
 
-  static Future<ui.Image> _toImage(Uint8List mono) {
-    const int w = PrinterService.stickerWidthPx;
-    const int h = PrinterService.stickerHeightPx;
-    const int bpr = PrinterService.bytesPerRow;
-    final rgba = Uint8List(w * h * 4);
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        final isBlack = ((mono[y * bpr + (x ~/ 8)] >> (7 - (x % 8))) & 1) == 1;
-        final v = isBlack ? 0 : 255;
-        final idx = (y * w + x) * 4;
-        rgba[idx] = v;
-        rgba[idx + 1] = v;
-        rgba[idx + 2] = v;
-        rgba[idx + 3] = 255;
-      }
-    }
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, completer.complete);
-    return completer.future;
-  }
-
   static Future<bool?> _confirmDialog(
     BuildContext context,
     String serial, {
@@ -114,7 +94,7 @@ class StickerPrintHelper {
           ),
           content: image != null
               ? AspectRatio(
-                  aspectRatio: 384 / 240,
+                  aspectRatio: StickerSizes.active.widthPx / StickerSizes.active.heightPx,
                   child: Container(
                     decoration: BoxDecoration(
                       color: Colors.white,

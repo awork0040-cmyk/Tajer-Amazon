@@ -8,6 +8,7 @@ import '../models/customer_model.dart';
 import '../services/data_service.dart';
 import '../services/printer_service.dart';
 import '../services/template_service.dart';
+import '../services/sticker_size.dart';
 import 'customer_selection_screen.dart';
 import 'recent_operations_screen.dart';
 import 'printer_settings_screen.dart';
@@ -312,7 +313,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
 
     final prefs = await SharedPreferences.getInstance();
     final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();
-    final printMethod = prefs.getInt('printer_print_method') ?? 0;
+    final printMethod = prefs.getInt('printer_print_method') ?? 1;
     await TemplateService.instance.load();
 
     // وضع المعاينة: نعرض الستيكر قبل الحفظ
@@ -379,35 +380,12 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     setState(() => _isSaving = false);
   }
 
-  Future<ui.Image?> _buildPreviewImage(Uint8List mono) async {
-    const int w = PrinterService.stickerWidthPx;
-    const int h = PrinterService.stickerHeightPx;
-    const int bpr = PrinterService.bytesPerRow;
-    final rgba = Uint8List(w * h * 4);
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        final byteIdx = y * bpr + (x ~/ 8);
-        final bitIdx = 7 - (x % 8);
-        final isBlack = ((mono[byteIdx] >> bitIdx) & 1) == 1;
-        final v = isBlack ? 0 : 255;
-        final idx = (y * w + x) * 4;
-        rgba[idx] = v;
-        rgba[idx + 1] = v;
-        rgba[idx + 2] = v;
-        rgba[idx + 3] = 255;
-      }
-    }
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, completer.complete);
-    return completer.future;
-  }
-
   Future<bool?> _showPreviewDialog(
     List<StickerElementConfig> elements,
     String serial,
   ) async {
     final mono = await PrinterService.instance.renderStickerMonochrome384x240(elements);
-    final img = await _buildPreviewImage(mono);
+    final img = await PrinterService.instance.monoToPreviewImage(mono);
     if (!mounted || img == null) return false;
 
     return showDialog<bool>(
@@ -421,7 +399,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
           textAlign: TextAlign.center,
         ),
         content: AspectRatio(
-          aspectRatio: 384 / 240,
+          aspectRatio: StickerSizes.active.widthPx / StickerSizes.active.heightPx,
           child: Container(
             decoration: BoxDecoration(
               color: Colors.white,

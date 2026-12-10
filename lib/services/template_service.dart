@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'printer_service.dart';
+import 'sticker_size.dart';
 
 /// نتيجة فك تشفير حمولة QR.
 enum QrDecodeStatus {
@@ -90,16 +92,8 @@ class StickerTemplate {
     return StickerTemplate(elements: elements ?? this.elements);
   }
 
-  factory StickerTemplate.defaults() {
-    return StickerTemplate(
-      elements: [
-        TemplateElement(id: 'qr', type: 'qr', x: 16, y: 36, scale: 1.5, isQr: true),
-        TemplateElement(id: 'store', type: 'storeName', x: 170, y: 22, scale: 1.0, isBold: true),
-        TemplateElement(id: 'customer', type: 'customerName', x: 170, y: 62, scale: 1.1),
-        TemplateElement(id: 'serial', type: 'serialNumber', x: 170, y: 102, scale: 0.85),
-        TemplateElement(id: 'price', type: 'price', x: 170, y: 140, scale: 1.3, isBold: true),
-      ],
-    );
+  factory StickerTemplate.defaults([StickerSize? size]) {
+    return StickerTemplate(elements: _defaultElements(size ?? StickerSizes.s50x30));
   }
 
   Map<String, dynamic> toJson() => {
@@ -115,12 +109,39 @@ class StickerTemplate {
   }
 }
 
+// التصميم الأساسي للأحجام العريضة (مقاس 384x240 نقطة).
+List<TemplateElement> _baseWideElements() => [
+      TemplateElement(id: 'qr', type: 'qr', x: 192, y: 4, scale: 2.0, isQr: true),
+      TemplateElement(id: 'serial', type: 'serialNumber', x: 234, y: 188, scale: 0.95),
+      TemplateElement(id: 'store', type: 'storeName', x: 50, y: 14, scale: 1.0),
+      TemplateElement(id: 'customer', type: 'customerName', x: 40, y: 70, scale: 1.25),
+      TemplateElement(id: 'price', type: 'price', x: 52, y: 136, scale: 1.5, isBold: true),
+    ];
+
+List<TemplateElement> _defaultElements(StickerSize size) {
+  final base = _baseWideElements();
+  final k = math.min(size.widthPx / 384.0, size.heightPx / 240.0);
+  if ((k - 1.0).abs() < 0.001) return base;
+  final dx = (size.widthPx - 384.0 * k) / 2;
+  final dy = (size.heightPx - 240.0 * k) / 2;
+  return base
+      .map((e) => e.copyWith(
+            x: (e.x * k + dx).roundToDouble(),
+            y: (e.y * k + dy).roundToDouble(),
+            scale: (e.scale * k).clamp(e.isQr ? 0.4 : 0.5, 3.0).toDouble(),
+          ))
+      .toList();
+}
+
 class TemplateService {
   TemplateService._();
   static final TemplateService instance = TemplateService._();
 
-  static const String _prefKey = 'sticker_template_v1';
+  static const String _prefKeyV1 = 'sticker_template_v1';
+  static const String _prefKeyPrefix = 'sticker_template_v2_';
+  static const String _prefActiveSize = 'sticker_active_size';
 
+  // عرض رأس الطباعة (ثابت). أما مقاس كل ملصق فيأتي من الحجم المختار.
   static const int stickerWidth = 384;
   static const int stickerHeight = 240;
   static const int bytesPerRow = stickerWidth ~/ 8;
@@ -128,35 +149,53 @@ class TemplateService {
   static const double minScale = 0.4;
   static const double maxScale = 3.0;
 
-  StickerTemplate _template = StickerTemplate.defaults();
-  bool _loaded = false;
+  final Map<String, StickerTemplate> _templates = {};
+  Future<void>? _loading;
 
-  StickerTemplate get template => _template;
+  StickerTemplate get template => templateFor(StickerSizes.active);
 
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
+  StickerTemplate templateFor(StickerSize size) =>
+      _templates[size.id] ?? StickerTemplate.defaults(size);
+
+  Future<void> load() => _loading ??= _doLoad();
+
+  Future<void> _doLoad() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        _template = StickerTemplate.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {
-        _template = StickerTemplate.defaults();
+    StickerSizes.active = StickerSizes.byId(prefs.getString(_prefActiveSize));
+    for (final size in StickerSizes.all) {
+      String? raw = prefs.getString('$_prefKeyPrefix${size.id}');
+      // القالب القديم (قبل الأحجام) يصير قالب 50x30.
+      if (raw == null && size.id == '50x30') {
+        raw = prefs.getString(_prefKeyV1);
       }
+      StickerTemplate? t;
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          t = StickerTemplate.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        } catch (_) {
+          t = null;
+        }
+      }
+      _templates[size.id] = t ?? StickerTemplate.defaults(size);
     }
   }
 
-  Future<void> save(StickerTemplate t) async {
-    _template = t;
+  Future<void> setActiveSize(StickerSize size) async {
+    StickerSizes.active = size;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefKey, jsonEncode(t.toJson()));
+    await prefs.setString(_prefActiveSize, size.id);
   }
 
-  Future<void> resetToDefaults() async {
-    _template = StickerTemplate.defaults();
+  Future<void> save(StickerTemplate t, {StickerSize? size}) async {
+    final s = size ?? StickerSizes.active;
+    _templates[s.id] = t;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefKey, jsonEncode(_template.toJson()));
+    await prefs.setString('$_prefKeyPrefix${s.id}', jsonEncode(t.toJson()));
+  }
+
+  Future<void> resetToDefaults({StickerSize? size}) async {
+    final s = size ?? StickerSizes.active;
+    await save(StickerTemplate.defaults(s), size: s);
   }
 
   String computeChecksum(String serial) {
@@ -200,7 +239,7 @@ class TemplateService {
     required bool isGift,
   }) {
     final result = <StickerElementConfig>[];
-    for (final el in _template.elements) {
+    for (final el in template.elements) {
       String value;
       switch (el.type) {
         case 'qr':

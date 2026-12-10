@@ -11,6 +11,8 @@ import 'package:qr/qr.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'printers/printer_profile.dart';
 import 'printers/printer_registry.dart';
+import 'sticker_size.dart';
+import 'template_service.dart';
 
 class StickerElementConfig {
   final String id;
@@ -130,7 +132,20 @@ class PrinterService extends ChangeNotifier {
     return true;
   }
 
-  Future<List<ScanResult>> scanPrinters({int timeoutSeconds = 5}) async {
+  bool _cancelScan = false;
+
+  /// يوقف البحث الجاري فوراً (يُستدعى عند الاتصال بطابعة).
+  Future<void> cancelScan() async {
+    _cancelScan = true;
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+  }
+
+  Future<List<ScanResult>> scanPrinters({
+    int timeoutSeconds = 5,
+    void Function(List<ScanResult>)? onUpdate,
+  }) async {
     final granted = await requestPermissions();
     if (!granted) return [];
 
@@ -143,19 +158,40 @@ class PrinterService extends ChangeNotifier {
       }
     }
 
+    _cancelScan = false;
     final Map<String, ScanResult> found = {};
+
+    List<ScanResult> sortedList() {
+      final list = found.values.toList();
+      list.sort((a, b) {
+        final aName = a.device.platformName.toLowerCase();
+        final bName = b.device.platformName.toLowerCase();
+        final aMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(aName));
+        final bMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(bName));
+        if (aMatch && !bMatch) return -1;
+        if (!aMatch && bMatch) return 1;
+        return aName.compareTo(bName);
+      });
+      return list;
+    }
+
     final subscription = FlutterBluePlus.scanResults.listen((results) {
+      bool changed = false;
       for (final r in results) {
         final name = r.device.platformName.trim();
-        if (name.isNotEmpty) {
-          found[r.device.remoteId.str] = r;
-        }
+        if (name.isEmpty) continue;
+        if (!found.containsKey(r.device.remoteId.str)) changed = true;
+        found[r.device.remoteId.str] = r;
       }
+      if (changed && onUpdate != null) onUpdate(sortedList());
     });
 
     try {
       await FlutterBluePlus.startScan(timeout: Duration(seconds: timeoutSeconds));
-      await Future.delayed(Duration(seconds: timeoutSeconds));
+      final end = DateTime.now().add(Duration(seconds: timeoutSeconds));
+      while (!_cancelScan && DateTime.now().isBefore(end)) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
     } finally {
       try {
         await FlutterBluePlus.stopScan();
@@ -163,17 +199,7 @@ class PrinterService extends ChangeNotifier {
       await subscription.cancel();
     }
 
-    final list = found.values.toList();
-    list.sort((a, b) {
-      final aName = a.device.platformName.toLowerCase();
-      final bName = b.device.platformName.toLowerCase();
-      final aMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(aName));
-      final bMatch = PrinterRegistry.allProfiles.any((p) => p.matchesDeviceName(bName));
-      if (aMatch && !bMatch) return -1;
-      if (!aMatch && bMatch) return 1;
-      return aName.compareTo(bName);
-    });
-    return list;
+    return sortedList();
   }
 
   Future<bool> connect(
@@ -397,16 +423,21 @@ class PrinterService extends ChangeNotifier {
 
   Future<Uint8List> renderStickerMonochrome384x240(
     List<StickerElementConfig> elements, {
-    int luminanceThreshold = 160,
+    int luminanceThreshold = 190,
   }) async {
+    final size = StickerSizes.active;
+    final int w = size.widthPx;
+    final int h = size.heightPx;
+    final int offX = size.offsetX;
+
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(
       recorder,
-      Rect.fromLTWH(0, 0, stickerWidthPx.toDouble(), stickerHeightPx.toDouble()),
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
     );
 
     canvas.drawRect(
-      Rect.fromLTWH(0, 0, stickerWidthPx.toDouble(), stickerHeightPx.toDouble()),
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
       Paint()..color = const Color(0xFFFFFFFF),
     );
 
@@ -426,10 +457,13 @@ class PrinterService extends ChangeNotifier {
         final qrImage = QrImage(qrCode);
         final moduleCount = qrImage.moduleCount;
         final double qrSize = (88.0 * el.scale.clamp(0.4, 3.0))
-            .clamp(24.0, stickerHeightPx.toDouble() - 16.0);
+            .clamp(24.0, h.toDouble() - 16.0)
+            .toDouble();
         final double moduleSize = qrSize / moduleCount;
-        final double startX = el.x.clamp(0.0, stickerWidthPx - qrSize);
-        final double startY = el.y.clamp(0.0, stickerHeightPx - qrSize);
+        final double startX =
+            el.x.clamp(0.0, math.max(0.0, w - qrSize)).toDouble();
+        final double startY =
+            el.y.clamp(0.0, math.max(0.0, h - qrSize)).toDouble();
 
         canvas.drawRect(
           Rect.fromLTWH(startX - 2, startY - 2, qrSize + 4, qrSize + 4),
@@ -454,7 +488,8 @@ class PrinterService extends ChangeNotifier {
         }
       } else {
         if (el.value.trim().isEmpty) continue;
-        final double fontSize = (22.0 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0);
+        final double fontSize =
+            (22.0 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0).toDouble();
         final textPainter = TextPainter(
           text: TextSpan(
             text: el.value.trim(),
@@ -467,33 +502,38 @@ class PrinterService extends ChangeNotifier {
           textDirection: TextDirection.rtl,
           maxLines: 2,
           ellipsis: '...',
-        )..layout(maxWidth: math.max(40.0, stickerWidthPx - el.x.clamp(0.0, stickerWidthPx - 40.0)));
+        )..layout(
+            maxWidth: math.max(
+                40.0, w - el.x.clamp(0.0, math.max(0.0, w - 40.0)).toDouble()));
 
-        textPainter.paint(
-          canvas,
-          Offset(
-            el.x.clamp(0.0, math.max(0.0, stickerWidthPx - textPainter.width)),
-            el.y.clamp(0.0, math.max(0.0, stickerHeightPx - textPainter.height)),
-          ),
+        final Offset pos = Offset(
+          el.x.clamp(0.0, math.max(0.0, w - textPainter.width)).toDouble(),
+          el.y.clamp(0.0, math.max(0.0, h - textPainter.height)).toDouble(),
         );
+        // رسم النص مرتين بفارق نصف نقطة لتثخينه قليلاً حتى لا تضيع نقاطه
+        textPainter.paint(canvas, pos);
+        textPainter.paint(canvas, pos + const Offset(0.6, 0));
       }
     }
 
     final picture = recorder.endRecording();
-    final ui.Image image = await picture.toImage(stickerWidthPx, stickerHeightPx);
-    final ByteData? rgbaData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final ui.Image image = await picture.toImage(w, h);
+    final ByteData? rgbaData =
+        await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();
 
-    final Uint8List monoBytes = Uint8List(bytesPerRow * stickerHeightPx);
+    // الصورة المرسلة للطابعة بعرض الرأس كاملاً (48 بايت)، والملصق في وسطها.
+    final Uint8List monoBytes = Uint8List(bytesPerRow * h);
     if (rgbaData == null) return monoBytes;
 
     final Uint8List rgba = rgbaData.buffer.asUint8List();
-    for (int y = 0; y < stickerHeightPx; y++) {
+    for (int y = 0; y < h; y++) {
       for (int xByte = 0; xByte < bytesPerRow; xByte++) {
         int byteVal = 0;
         for (int bit = 0; bit < 8; bit++) {
-          final int x = xByte * 8 + bit;
-          final int idx = (y * stickerWidthPx + x) * 4;
+          final int px = xByte * 8 + bit - offX;
+          if (px < 0 || px >= w) continue;
+          final int idx = (y * w + px) * 4;
           final int r = rgba[idx];
           final int g = rgba[idx + 1];
           final int b = rgba[idx + 2];
@@ -511,6 +551,32 @@ class PrinterService extends ChangeNotifier {
     }
 
     return monoBytes;
+  }
+
+  /// يحوّل الصورة المرسلة للطابعة إلى صورة معاينة بحجم الملصق الفعلي.
+  /// المعاينة والطباعة تأخذان نفس النقاط، فيتطابقان تماماً.
+  Future<ui.Image> monoToPreviewImage(Uint8List mono) {
+    final size = StickerSizes.active;
+    final int w = size.widthPx;
+    final int h = size.heightPx;
+    final int offX = size.offsetX;
+    final rgba = Uint8List(w * h * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final int bx = x + offX;
+        final isBlack =
+            ((mono[y * bytesPerRow + (bx ~/ 8)] >> (7 - (bx % 8))) & 1) == 1;
+        final int v = isBlack ? 0 : 255;
+        final int idx = (y * w + x) * 4;
+        rgba[idx] = v;
+        rgba[idx + 1] = v;
+        rgba[idx + 2] = v;
+        rgba[idx + 3] = 255;
+      }
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, completer.complete);
+    return completer.future;
   }
 
   /// طباعة ملصق فعلي عبر قائمة العناصر والكثافة (1..15).
@@ -667,8 +733,7 @@ class PrinterService extends ChangeNotifier {
     }
   }
 
-  /// طباعة ملصق اختبار 50mm x 30mm بالكثافة المحددة (1..15).
-  /// لا يطبّق القلب — ملصق اختبار داخلي.
+  /// طباعة ملصق اختبار: نفس قالب الحجم المختار بقيم تجريبية.
   Future<bool> printTestLabel({int density = 8}) async {
     if (!isConnected) return false;
     if (_isPrinting) return false;
@@ -676,54 +741,16 @@ class PrinterService extends ChangeNotifier {
     _isPrinting = true;
     notifyListeners();
     try {
+      await TemplateService.instance.load();
       final profile = _activeProfile ?? PrinterRegistry.defaultProfile;
       final clampedDensity = density.clamp(profile.densityMin, profile.densityMax);
-      final testElements = <StickerElementConfig>[
-        const StickerElementConfig(
-          id: 'qr_test',
-          type: 'qr',
-          value: 'TEST-M110',
-          enabled: true,
-          x: 16,
-          y: 36,
-          scale: 1.5,
-          opacity: 1.0,
-        ),
-        const StickerElementConfig(
-          id: 'store_test',
-          type: 'storeName',
-          value: 'تاجر أمازون',
-          enabled: true,
-          x: 160,
-          y: 36,
-          scale: 1.15,
-          opacity: 1.0,
-          isBold: true,
-        ),
-        StickerElementConfig(
-          id: 'serial_test',
-          type: 'serialNumber',
-          value: '50x30mm • D:$clampedDensity',
-          enabled: true,
-          x: 160,
-          y: 88,
-          scale: 0.95,
-          opacity: 1.0,
-          isBold: false,
-        ),
-        const StickerElementConfig(
-          id: 'price_test',
-          type: 'price',
-          value: '25000',
-          enabled: true,
-          x: 160,
-          y: 136,
-          scale: 1.25,
-          opacity: 1.0,
-          isBold: true,
-        ),
-      ];
-
+      final testElements = TemplateService.instance.buildElementsForOperation(
+        serial: 'TA1-0000',
+        customerName: 'اسم العميل',
+        amount: 25000,
+        storeName: 'اسم المتجر',
+        isGift: false,
+      );
       final mono = await renderStickerMonochrome384x240(testElements);
       final payload = profile.buildPrintCommand(
         bitmapBytes: mono,

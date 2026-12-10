@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'printer_profile.dart';
+import '../sticker_size.dart';
 
 /// تعريف طابعة Phomemo M110.
 ///
@@ -47,8 +48,8 @@ class PhomemoM110Profile extends PrinterProfile {
     required int density,
   }) {
     final clamped = density.clamp(densityMin, densityMax);
-    const width = 48; // 384 نقطة ÷ 8 = نفس عرض الصورة المرسومة
-    const rows = 240;
+    const width = 48; // عرض رأس الطباعة كاملاً (الملصق في وسطه)
+    final rows = StickerSizes.active.heightPx;
 
     final builder = BytesBuilder(copy: false);
     builder.add([0x1B, 0x4E, 0x0D, 0x05]); // السرعة 5 (الأسرع)

@@ -1,7 +1,10 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:qr/qr.dart' show QrErrorCorrectLevel;
 import 'package:qr_flutter/qr_flutter.dart';
 import '../utils/constants.dart';
 import '../services/template_service.dart';
+import '../services/sticker_size.dart';
 
 class TemplateEditorScreen extends StatefulWidget {
   const TemplateEditorScreen({Key? key}) : super(key: key);
@@ -10,10 +13,16 @@ class TemplateEditorScreen extends StatefulWidget {
 }
 
 class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
-  List<TemplateElement> _elements = [];
+  // نسخة عمل لكل حجم، فتنتقل بين الأحجام وتبقى تعديلاتك قبل الحفظ.
+  final Map<String, List<TemplateElement>> _work = {};
+  StickerSize _size = StickerSizes.active;
   String? _selectedId;
   bool _loaded = false;
   bool _saving = false;
+
+  List<TemplateElement> get _elements => _work[_size.id] ?? [];
+  double get _w => _size.widthPx.toDouble();
+  double get _h => _size.heightPx.toDouble();
 
   @override
   void initState() {
@@ -23,11 +32,13 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
 
   Future<void> _load() async {
     await TemplateService.instance.load();
-    final t = TemplateService.instance.template;
-    setState(() {
-      _elements = t.elements.map(_clone).toList();
-      _loaded = true;
-    });
+    _size = StickerSizes.active;
+    for (final s in StickerSizes.all) {
+      _work[s.id] =
+          TemplateService.instance.templateFor(s).elements.map(_clone).toList();
+    }
+    if (!mounted) return;
+    setState(() => _loaded = true);
   }
 
   TemplateElement _clone(TemplateElement e) => TemplateElement(
@@ -36,7 +47,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
         x: e.x,
         y: e.y,
         scale: e.scale,
-        opacity: e.opacity,
+        opacity: 1.0,
         isBold: e.isBold,
         isQr: e.isQr,
       );
@@ -49,16 +60,27 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     return null;
   }
 
+  Future<void> _changeSize(StickerSize s) async {
+    if (s.id == _size.id) return;
+    await TemplateService.instance.setActiveSize(s);
+    if (!mounted) return;
+    setState(() {
+      _size = s;
+      _selectedId = null;
+    });
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
-    await TemplateService.instance.save(StickerTemplate(
-      elements: _elements.map(_clone).toList(),
-    ));
+    await TemplateService.instance.save(
+      StickerTemplate(elements: _elements.map(_clone).toList()),
+      size: _size,
+    );
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: const Text('تم حفظ القالب'),
+      content: Text('تم حفظ قالب ${_size.label}'),
       backgroundColor: const Color(0xFF3FB950),
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 2),
@@ -74,9 +96,9 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('استعادة الافتراضي',
             style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-        content: const Text(
-            'سيتم حذف كل التعديلات والعودة للقالب الأصلي. هل تريد المتابعة؟',
-            style: TextStyle(color: kTextSecondary, fontSize: 13)),
+        content: Text(
+            'سيتم حذف كل تعديلات قالب ${_size.label} والعودة للتصميم الأصلي. هل تريد المتابعة؟',
+            style: const TextStyle(color: kTextSecondary, fontSize: 13)),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -89,9 +111,14 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
       ),
     );
     if (ok != true) return;
-    await TemplateService.instance.resetToDefaults();
-    await _load();
+    await TemplateService.instance.resetToDefaults(size: _size);
+    _work[_size.id] = TemplateService.instance
+        .templateFor(_size)
+        .elements
+        .map(_clone)
+        .toList();
     if (!mounted) return;
+    setState(() => _selectedId = null);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('تمت الاستعادة'),
       backgroundColor: kPrimaryDark,
@@ -116,13 +143,16 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     }
   }
 
+  double _qrSize(TemplateElement el) =>
+      (88 * el.scale.clamp(0.4, 3.0)).clamp(24.0, _h - 16.0).toDouble();
+
   /// قياس الحجم الحقيقي للعنصر بوحدات الملصق (وليس الشاشة).
-  Size _measureElementInStickerPx(TemplateElement el) {
+  Size _measure(TemplateElement el) {
     if (el.isQr) {
-      final s = 88 * el.scale.clamp(0.4, 3.0);
+      final s = _qrSize(el);
       return Size(s, s);
     }
-    final fontSize = (22 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0);
+    final fontSize = (22 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0).toDouble();
     final tp = TextPainter(
       text: TextSpan(
         text: _previewLabel(el.type),
@@ -132,19 +162,57 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
         ),
       ),
       textDirection: TextDirection.rtl,
-    )..layout();
+      maxLines: 2,
+    )..layout(maxWidth: _w);
     return Size(tp.width, tp.height);
   }
 
+  void _reclamp(TemplateElement el) {
+    final size = _measure(el);
+    el.x = el.x.clamp(0.0, math.max(0.0, _w - size.width)).toDouble();
+    el.y = el.y.clamp(0.0, math.max(0.0, _h - size.height)).toDouble();
+  }
+
   void _onDrag(TemplateElement el, DragUpdateDetails d, double ratio) {
-    final size = _measureElementInStickerPx(el);
-    const double padX = 6;
-    const double padY = 4;
-    final maxX = (384.0 - size.width - padX).clamp(0.0, 384.0);
-    final maxY = (240.0 - size.height - padY).clamp(0.0, 240.0);
+    final size = _measure(el);
+    final maxX = math.max(0.0, _w - size.width);
+    final maxY = math.max(0.0, _h - size.height);
     setState(() {
-      el.x = (el.x + d.delta.dx / ratio).clamp(0.0, maxX);
-      el.y = (el.y + d.delta.dy / ratio).clamp(0.0, maxY);
+      el.x = (el.x + d.delta.dx / ratio).clamp(0.0, maxX).toDouble();
+      el.y = (el.y + d.delta.dy / ratio).clamp(0.0, maxY).toDouble();
+    });
+  }
+
+  void _nudge(double dx, double dy) {
+    final el = _selected;
+    if (el == null) return;
+    setState(() {
+      el.x += dx;
+      el.y += dy;
+      _reclamp(el);
+    });
+  }
+
+  void _align(String mode) {
+    final el = _selected;
+    if (el == null) return;
+    final size = _measure(el);
+    setState(() {
+      switch (mode) {
+        case 'left':
+          el.x = 4;
+          break;
+        case 'right':
+          el.x = _w - size.width - 4;
+          break;
+        case 'hcenter':
+          el.x = (_w - size.width) / 2;
+          break;
+        case 'vcenter':
+          el.y = (_h - size.height) / 2;
+          break;
+      }
+      _reclamp(el);
     });
   }
 
@@ -159,14 +227,16 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
 
   void _addElement(String type) {
     final id = '${type}_${DateTime.now().microsecondsSinceEpoch}';
+    final el = TemplateElement(
+      id: id,
+      type: type,
+      x: _w * 0.45,
+      y: _h * 0.7,
+      scale: 1.0,
+    );
     setState(() {
-      _elements.add(TemplateElement(
-        id: id,
-        type: type,
-        x: 170,
-        y: 170,
-        scale: 1.0,
-      ));
+      _elements.add(el);
+      _reclamp(el);
       _selectedId = id;
     });
   }
@@ -221,6 +291,57 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
     );
   }
 
+  Widget _sizeMenu() {
+    return PopupMenuButton<StickerSize>(
+      tooltip: 'حجم الملصق',
+      color: kSurfaceColor,
+      onSelected: _changeSize,
+      itemBuilder: (ctx) => [
+        for (final s in StickerSizes.all)
+          PopupMenuItem<StickerSize>(
+            value: s,
+            child: Row(
+              children: [
+                Icon(
+                  s.id == _size.id ? Icons.check_circle : Icons.circle_outlined,
+                  color: s.id == _size.id ? kPrimary : kTextSecondary,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  s.label,
+                  style: TextStyle(
+                    color: s.id == _size.id ? kPrimary : kTextPrimary,
+                    fontWeight:
+                        s.id == _size.id ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: kSurfaceColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withOpacity(0.12)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _size.label,
+              style: const TextStyle(
+                  color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            const Icon(Icons.arrow_drop_down, color: kPrimary),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
@@ -239,8 +360,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           elevation: 0,
           centerTitle: true,
           toolbarHeight: 70,
-          title: const Text('تحرير الملصق',
-              style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+          title: _sizeMenu(),
           actions: [
             IconButton(
               tooltip: 'إضافة عنصر',
@@ -256,7 +376,9 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
               tooltip: 'حفظ',
               icon: _saving
                   ? const SizedBox(
-                      width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: kPrimary))
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: kPrimary))
                   : const Icon(Icons.check, color: kPrimary),
               onPressed: _saving ? null : _save,
             ),
@@ -281,9 +403,7 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
                     builder: (context, constraints) {
                       final maxW = constraints.maxWidth - 32;
                       final maxH = constraints.maxHeight - 32;
-                      final ratio = (maxW / 384.0 < maxH / 240.0)
-                          ? maxW / 384.0
-                          : maxH / 240.0;
+                      final ratio = math.min(maxW / _w, maxH / _h);
                       return _buildCanvas(ratio);
                     },
                   ),
@@ -299,8 +419,8 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
 
   Widget _buildCanvas(double ratio) {
     return Container(
-      width: 384 * ratio,
-      height: 240 * ratio,
+      width: _w * ratio,
+      height: _h * ratio,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(6),
@@ -326,41 +446,37 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
 
   Widget _buildElement(TemplateElement el, double ratio) {
     final isSelected = el.id == _selectedId;
+    final selectedBorder = isSelected
+        ? BoxDecoration(border: Border.all(color: kPrimary, width: 1.5))
+        : null;
 
     if (el.isQr) {
-      final sizeDisplay = 88 * el.scale.clamp(0.4, 3.0) * ratio;
+      final sizeDisplay = _qrSize(el) * ratio;
       return Positioned(
         left: el.x * ratio,
         top: el.y * ratio,
         child: GestureDetector(
           onTap: () => setState(() => _selectedId = el.id),
           onPanUpdate: (d) => _onDrag(el, d, ratio),
-          child: Opacity(
-            opacity: el.opacity,
-            child: Container(
-              width: sizeDisplay,
-              height: sizeDisplay,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: isSelected
-                    ? Border.all(color: kPrimary, width: 2)
-                    : Border.all(color: Colors.black12),
-              ),
-              child: QrImageView(
-                // عرض QR بنفس الصيغة التي ستُطبع: serial-checksum
-                data: TemplateService.instance.encodeQrPayload('TA1-0000'),
-                backgroundColor: Colors.white,
-                padding: EdgeInsets.all(sizeDisplay * 0.05),
-                gapless: true,
-              ),
+          child: Container(
+            width: sizeDisplay,
+            height: sizeDisplay,
+            color: Colors.white,
+            foregroundDecoration: selectedBorder,
+            child: QrImageView(
+              data: TemplateService.instance.encodeQrPayload('TA1-0000'),
+              backgroundColor: Colors.white,
+              padding: EdgeInsets.zero,
+              gapless: true,
+              errorCorrectionLevel: QrErrorCorrectLevel.M,
             ),
           ),
         ),
       );
     }
 
-    final fontSize = (22 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0) * ratio;
-    final label = _previewLabel(el.type);
+    final fontSize =
+        (22 * el.scale.clamp(0.5, 3.0)).clamp(10.0, 72.0).toDouble() * ratio;
 
     return Positioned(
       left: el.x * ratio,
@@ -368,17 +484,15 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
       child: GestureDetector(
         onTap: () => setState(() => _selectedId = el.id),
         onPanUpdate: (d) => _onDrag(el, d, ratio),
-        child: Opacity(
-          opacity: el.opacity,
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxWidth: math.max(40.0, _w - el.x) * ratio),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-            decoration: BoxDecoration(
-              border: isSelected
-                  ? Border.all(color: kPrimary, width: 1.5)
-                  : Border.all(color: Colors.transparent),
-            ),
+            foregroundDecoration: selectedBorder,
             child: Text(
-              label,
+              _previewLabel(el.type),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: Colors.black,
                 fontSize: fontSize,
@@ -388,6 +502,18 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _miniButton(IconData icon, String tip, VoidCallback? onTap,
+      {Color? color}) {
+    return IconButton(
+      tooltip: tip,
+      onPressed: onTap,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      padding: EdgeInsets.zero,
+      icon: Icon(icon, color: color ?? kPrimary, size: 22),
     );
   }
 
@@ -403,6 +529,8 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
       );
     }
 
+    final double minS = sel.isQr ? 0.4 : 0.5;
+
     return Container(
       color: kSurfaceColor,
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
@@ -412,103 +540,74 @@ class _TemplateEditorScreenState extends State<TemplateEditorScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _stepButton(Icons.remove, () {
-                  setState(() {
-                    sel.scale = (sel.scale - 0.1).clamp(sel.isQr ? 0.4 : 0.5, 3.0);
-                  });
-                }),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Text(
-                    '${(sel.scale * 100).toInt()}%',
-                    style: const TextStyle(
-                        color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                _stepButton(Icons.add, () {
-                  setState(() {
-                    sel.scale = (sel.scale + 0.1).clamp(sel.isQr ? 0.4 : 0.5, 3.0);
-                  });
-                }),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(
               children: [
                 const Padding(
                   padding: EdgeInsets.only(right: 6),
-                  child: Text('شفافية',
+                  child: Text('الحجم',
                       style: TextStyle(color: kTextSecondary, fontSize: 12)),
                 ),
                 Expanded(
                   child: Slider(
-                    value: sel.opacity.clamp(0.2, 1.0),
-                    min: 0.2,
-                    max: 1.0,
+                    value: sel.scale.clamp(minS, 3.0).toDouble(),
+                    min: minS,
+                    max: 3.0,
+                    divisions: ((3.0 - minS) * 10).round(),
                     activeColor: kPrimary,
                     inactiveColor: kScaffoldBg,
                     onChanged: (v) => setState(() {
-                      sel.opacity = v;
+                      sel.scale = double.parse(v.toStringAsFixed(2));
+                      _reclamp(sel);
                     }),
                   ),
                 ),
                 SizedBox(
-                  width: 42,
-                  child: Text('${(sel.opacity * 100).toInt()}%',
-                      style: const TextStyle(color: kPrimary, fontSize: 12)),
+                  width: 46,
+                  child: Text('${(sel.scale * 100).toInt()}%',
+                      style: const TextStyle(
+                          color: kPrimary, fontSize: 13, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                IconButton(
-                  tooltip: 'سميك',
-                  onPressed: () => setState(() {
-                    sel.isBold = !sel.isBold;
-                  }),
-                  icon: Icon(Icons.format_bold,
-                      color: sel.isBold ? kPrimary : kTextSecondary),
+                _miniButton(Icons.align_horizontal_left, 'محاذاة لليسار',
+                    () => _align('left')),
+                _miniButton(Icons.align_horizontal_center, 'توسيط أفقي',
+                    () => _align('hcenter')),
+                _miniButton(Icons.align_horizontal_right, 'محاذاة لليمين',
+                    () => _align('right')),
+                _miniButton(Icons.align_vertical_center, 'توسيط عمودي',
+                    () => _align('vcenter')),
+              ],
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _miniButton(Icons.arrow_back, 'يسار', () => _nudge(-2, 0)),
+                _miniButton(Icons.arrow_upward, 'أعلى', () => _nudge(0, -2)),
+                _miniButton(Icons.arrow_downward, 'أسفل', () => _nudge(0, 2)),
+                _miniButton(Icons.arrow_forward, 'يمين', () => _nudge(2, 0)),
+                _miniButton(
+                  Icons.format_bold,
+                  'سميك',
+                  () => setState(() => sel.isBold = !sel.isBold),
+                  color: sel.isBold ? kPrimary : kTextSecondary,
                 ),
-                IconButton(
-                  tooltip: sel.isQr ? 'QR لا يمكن حذفه' : 'حذف',
-                  onPressed: sel.isQr ? null : _deleteSelected,
-                  icon: Icon(Icons.delete_outline,
-                      color: sel.isQr
-                          ? kTextSecondary.withOpacity(0.3)
-                          : Colors.red),
+                _miniButton(
+                  Icons.delete_outline,
+                  sel.isQr ? 'QR لا يمكن حذفه' : 'حذف',
+                  sel.isQr ? null : _deleteSelected,
+                  color: sel.isQr
+                      ? kTextSecondary.withOpacity(0.3)
+                      : Colors.red,
                 ),
-                IconButton(
-                  tooltip: 'إلغاء التحديد',
-                  onPressed: () => setState(() => _selectedId = null),
-                  icon: const Icon(Icons.close, color: kTextSecondary),
-                ),
+                _miniButton(Icons.close, 'إلغاء التحديد',
+                    () => setState(() => _selectedId = null),
+                    color: kTextSecondary),
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _stepButton(IconData icon, VoidCallback onTap) {
-    return Material(
-      color: Colors.transparent,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: kPrimary.withOpacity(0.12),
-            border: Border.all(color: kPrimary.withOpacity(0.6), width: 1.5),
-          ),
-          child: Icon(icon, color: kPrimary, size: 26),
         ),
       ),
     );
