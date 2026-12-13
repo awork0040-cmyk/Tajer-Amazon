@@ -58,3 +58,4 @@ macos/
 windows/
 pubspec.yaml.bak
 analyze_report.txt
+.mg_batch_input.txt
