@@ -1,19 +1,60 @@
-# تجاهل كل شيء افتراضياً
-/*
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
 
-# السماح بتتبع المجلدات والملفات المطلوبة فقط
-!/lib/
-/lib/**
-!/pubspec.yaml
-!/pubspec.lock
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
 
-# السماح بالوصول إلى AndroidManifest.xml داخل android/app/src/main
-!/android/
-/android/*
-!/android/app/
-/android/app/*
-!/android/app/src/
-/android/app/src/*
-!/android/app/src/main/
-/android/app/src/main/*
-!/android/app/src/main/AndroidManifest.xml
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Widget Preview related
+.widget_preview/
+
+# Gradle caches
+.gradle/
+
+# Local and sensitive files
+android/local.properties
+.env
+*.jks
+*.keystore
+
+# Platform folders (Android-only project)
+/windows/
+/linux/
+/macos/
+/ios/
+
+# Locally generated / junk
+/phomemo_m110
+/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
