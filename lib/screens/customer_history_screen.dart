@@ -86,7 +86,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Row(
                       children: [
-                        Expanded(child: _statBox('العمليات', '${delivered.length}')),
+                        Expanded(child: _statBox('الطلبات', '${delivered.length}')),
                         const SizedBox(width: 10),
                         Expanded(child: _statBox('الإجمالي', '${_formatAmount(totalAmount)} د.ع')),
                       ],
@@ -95,7 +95,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   const SizedBox(height: 12),
                   Expanded(
                     child: delivered.isEmpty
-                        ? const Center(child: Text('لا توجد عمليات مكتملة بعد', style: TextStyle(color: kTextSecondary, fontSize: 14)))
+                        ? const Center(child: Text('لا توجد طلبات مكتملة بعد', style: TextStyle(color: kTextSecondary, fontSize: 14)))
                         : ListView.separated(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             itemCount: delivered.length,

@@ -1,14 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
-import '../services/printer_service.dart';
-import '../services/template_service.dart';
 import '../services/sticker_print_helper.dart';
 import '../widgets/animated_list_item.dart';
 import 'scanner_screen.dart';
@@ -40,7 +34,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
   Future<void> _openScanner() async {
     final serial = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const ScannerScreen()),
+      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث بآخر الطلبات')),
     );
     if (serial != null && serial.isNotEmpty) {
       _searchController.text = serial;
@@ -152,7 +146,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
               if (newAmount == op.amount) { Navigator.pop(ctx); return; }
               Navigator.pop(ctx);
               final updated = DataService.instance.updateOperation(op.id, newAmount: newAmount);
-              if (updated == null) { _showSnack('تعذر تحديث العملية', Colors.red); return; }
+              if (updated == null) { _showSnack('تعذر تحديث الطلب', Colors.red); return; }
               _showSnack('تم تحديث السعر برقم تسلسل جديد', Colors.green);
               StickerPrintHelper.printOperation(context, updated, confirmInDirectMode: false);
             },
@@ -169,8 +163,8 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('حذف العملية', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('سيتم نقل العملية ${op.serial} إلى سلة المحذوفات. هل تريد المتابعة؟', style: const TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
+        title: const Text('حذف الطلب', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+        content: Text('سيتم نقل الطلب ${op.serial} إلى سلة المحذوفات. هل تريد المتابعة؟', style: const TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -185,7 +179,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () { Navigator.pop(ctx); DataService.instance.deleteOperation(op.id); _showSnack('تم نقل العملية لسلة المحذوفات', Colors.red); },
+                  onPressed: () { Navigator.pop(ctx); DataService.instance.deleteOperation(op.id); _showSnack('تم نقل الطلب لسلة المحذوفات', Colors.red); },
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white, elevation: 0, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                   child: const Text('حذف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 ),
@@ -249,7 +243,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
           toolbarHeight: 70,
           leadingWidth: 70,
           leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
-          title: const Text('آخر العمليات', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+          title: const Text('آخر الطلبات', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
         ),
         body: ListenableBuilder(
           listenable: DataService.instance,
@@ -323,13 +317,13 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Align(
                     alignment: Alignment.centerRight,
-                    child: Text('العمليات من آخر 24 ساعة', style: TextStyle(color: kTextSecondary.withOpacity(0.7), fontSize: 12)),
+                    child: Text('الطلبات من آخر 24 ساعة', style: TextStyle(color: kTextSecondary.withOpacity(0.7), fontSize: 12)),
                   ),
                 ),
                 const SizedBox(height: 10),
                 Expanded(
                   child: filtered.isEmpty
-                      ? const Center(child: Text('لا توجد عمليات في آخر 24 ساعة', style: TextStyle(color: kTextSecondary, fontSize: 14)))
+                      ? const Center(child: Text('لا توجد طلبات في آخر 24 ساعة', style: TextStyle(color: kTextSecondary, fontSize: 14)))
                       : ListView.separated(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           itemCount: filtered.length,

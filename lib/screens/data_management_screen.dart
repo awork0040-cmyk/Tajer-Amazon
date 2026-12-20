@@ -134,7 +134,7 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
     final count = deletedOps.length;
     final customersCount = deletedCustomers.length;
     final parts = <String>[];
-    if (count > 0) parts.add('$count عملية');
+    if (count > 0) parts.add('$count طلب');
     if (customersCount > 0) parts.add('$customersCount عميل');
 
     if (minDaysRemaining == null || minDaysRemaining <= 0) {

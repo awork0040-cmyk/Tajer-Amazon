@@ -155,13 +155,13 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   Future<void> _openScannerForSearch() async {
     final serial = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const ScannerScreen()),
+      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث عن طلب')),
     );
     if (serial == null || serial.isEmpty) return;
 
     final info = DataService.instance.getOperationCardInfo(serial);
     if (info == null) {
-      _showSnack('لا توجد عملية بهذا الرمز', kDanger);
+      _showSnack('لا يوجد طلب بهذا الرمز', kDanger);
       return;
     }
 

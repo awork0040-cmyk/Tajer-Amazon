@@ -1,7 +1,6 @@
 
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../models/customer_model.dart';
 import '../services/data_service.dart';
 
 const Color kOrange = Color(0xFFF0883E);
@@ -704,7 +703,7 @@ class _SortDistributionScreenState
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
-                  'عدد العمليات',
+                  'عدد الطلبات',
                   style: TextStyle(
                     color: kTextSecondary,
                     fontSize: 13,
@@ -712,7 +711,7 @@ class _SortDistributionScreenState
                 ),
               ),
               Text(
-                '$operations عملية',
+                '$operations طلب',
                 style: const TextStyle(
                   color: kTextPrimary,
                   fontSize: 14,

@@ -398,7 +398,7 @@ class _SortingScreenState extends State<SortingScreen> {
                     _buildRadio(ctx, tempMethod, SortMethod.alphabetical, 'أبجدي (عربي ← إنجليزي ← أرقام)', () {
                       setInner(() => tempMethod = SortMethod.alphabetical);
                     }),
-                    _buildRadio(ctx, tempMethod, SortMethod.mostOperations, 'الأكثر بضاعة (عدد العمليات)', () {
+                    _buildRadio(ctx, tempMethod, SortMethod.mostOperations, 'الأكثر بضاعة (عدد الطلبات)', () {
                       setInner(() => tempMethod = SortMethod.mostOperations);
                     }),
                     const SizedBox(height: 16),
@@ -823,7 +823,7 @@ class _SortingScreenState extends State<SortingScreen> {
           children: [
             Icon(Icons.sort, size: 64, color: kTextSecondary.withOpacity(0.4)),
             const SizedBox(height: 16),
-            const Text('لا توجد عمليات للفرز',
+            const Text('لا توجد طلبات للفرز',
               style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
               textAlign: TextAlign.center),
             const SizedBox(height: 8),
@@ -880,7 +880,7 @@ class _SortingScreenState extends State<SortingScreen> {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text('$opsCount عمليات${c.isPinned ? " — موقع مقفول" : ""}',
+                          Text('$opsCount طلبات${c.isPinned ? " — موقع مقفول" : ""}',
                             style: const TextStyle(color: kTextSecondary, fontSize: 12)),
                         ],
                       ),

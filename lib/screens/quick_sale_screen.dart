@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
@@ -226,7 +224,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         backgroundColor: kSurfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('تأكيد الهدية', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: const Text('سيتم تصفير المبلغ وحفظ العملية كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
+        content: const Text('سيتم تصفير المبلغ وحفظ الطلب كهدية. هل تريد المتابعة؟', style: TextStyle(color: kTextSecondary, fontSize: 14), textAlign: TextAlign.center),
         actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
         actions: [
           Row(
@@ -665,7 +663,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       children: [
         Expanded(child: _actionButton(icon: Icons.group, label: 'اختيار عميل', onTap: _openCustomerSelection)),
         const SizedBox(width: kSpacingInner),
-        Expanded(child: _actionButton(icon: Icons.list, label: 'العمليات', onTap: _openRecentOperations)),
+        Expanded(child: _actionButton(icon: Icons.list, label: 'الطلبات', onTap: _openRecentOperations)),
       ],
     );
   }

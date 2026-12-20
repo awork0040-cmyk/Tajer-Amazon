@@ -146,7 +146,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     preview = preview.replaceAll('[رقم التسلسل]', 'TA1-1051');
 
     if (_showOpsList) {
-      final opsHeader = _opsFormat == 0 ? '\n\nالعمليات:' : '\n\nالمبالغ:';
+      final opsHeader = _opsFormat == 0 ? '\n\nالطلبات:' : '\n\nالمبالغ:';
       final opsLines = _opsFormat == 0
           ? 'TA1-1051 — 25,000 د.ع\nTA1-1052 — 15,000 د.ع\nTA1-1053 — 10,000 د.ع'
           : '25,000 د.ع\n15,000 د.ع\n10,000 د.ع';
@@ -342,7 +342,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
             children: [
               const Expanded(
                 child: Text(
-                  'إظهار قائمة العمليات',
+                  'إظهار قائمة الطلبات',
                   style: TextStyle(color: kTextPrimary, fontSize: 14),
                 ),
               ),

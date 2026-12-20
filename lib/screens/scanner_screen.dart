@@ -9,8 +9,52 @@ import '../services/settings_service.dart';
 import '../services/sound_service.dart';
 import '../services/template_service.dart';
 
+/// نتيجة معالجة الشاشة المستدعية للستيكر الممسوح.
+/// success: نجح أو فشل (يحدد لون الإطار والصوت).
+/// close: إغلاق الكاميرا بعد هذه النتيجة.
+/// message: نص النتيجة (يظهر في البطاقة إن وُجدت، وإلا برسالة صغيرة عند الفشل).
+class ScanOutcome {
+  final bool success;
+  final bool close;
+  final String message;
+
+  /// عمل يُنفَّذ بعد الصوت واللون وتحديث البطاقة (مثل نافذة تنبيه).
+  /// الكاميرا لا تقرأ شيئاً جديداً حتى ينتهي.
+  final Future<void> Function()? after;
+
+  const ScanOutcome.ok({this.message = '', this.close = false, this.after})
+      : success = true;
+
+  const ScanOutcome.fail(this.message, {this.after})
+      : success = false,
+        close = false;
+}
+
+typedef ScanHandler = Future<ScanOutcome> Function(String serial);
+typedef ScanCardBuilder = Widget Function(
+    BuildContext context, ScanOutcome? last);
+
 class ScannerScreen extends StatefulWidget {
-  const ScannerScreen({Key? key}) : super(key: key);
+  /// عنوان الشاشة (يوضح سبب فتح الكاميرا).
+  final String title;
+
+  /// إذا كانت null: تُغلق الكاميرا بعد أول مسح صحيح وترجع رقم الستيكر (مثل البحث).
+  /// إذا وُجدت: تبقى الكاميرا مفتوحة، وتُستدعى لكل ستيكر صحيح.
+  final ScanHandler? onScan;
+
+  /// بطاقة معلومات اختيارية تحت المربع. إذا كانت null لا تظهر بطاقة.
+  final ScanCardBuilder? cardBuilder;
+
+  /// السماح للطلبات المحذوفة بالوصول إلى الشاشة المستدعية (الفرز يعرض حالتها).
+  final bool allowDeleted;
+
+  const ScannerScreen({
+    Key? key,
+    this.title = 'مسح QR',
+    this.onScan,
+    this.cardBuilder,
+    this.allowDeleted = false,
+  }) : super(key: key);
 
   @override
   State<ScannerScreen> createState() => _ScannerScreenState();
@@ -18,6 +62,9 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  static const double _boxSize = 220.0;
+  static const double _boxLift = 40.0;
+
   late final MobileScannerController _controller;
   late final AnimationController _scanLineController;
   late final AnimationController _pulseController;
@@ -28,6 +75,9 @@ class _ScannerScreenState extends State<ScannerScreen>
   bool _hasCameraPermission = false;
   bool _permanentlyDenied = false;
   DateTime? _lastInvalidScan;
+  String? _lastSerial;
+  DateTime? _lastSerialTime;
+  ScanOutcome? _lastOutcome;
 
   Color _frameColor = Colors.white;
   double _pulseScale = 1.0;
@@ -199,16 +249,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
   }
 
-  /// معالجة المسح الخاطئ (تالف، محذوف، غير مسجل).
-  /// تحوي debounce موحّد لمنع تكرار الرسائل.
-  void _handleInvalidScan({required String message}) {
-    final now = DateTime.now();
-    if (_lastInvalidScan != null &&
-        now.difference(_lastInvalidScan!).inMilliseconds < 2000) {
-      return;
-    }
-    _lastInvalidScan = now;
-
+  void _playErrorFeedback() {
     SoundService.instance.setEnabled(SettingsService.instance.scanSound);
     SoundService.instance
         .setVibrationEnabled(SettingsService.instance.errorVibration);
@@ -219,15 +260,9 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (SettingsService.instance.errorVibration) {
       SoundService.instance.vibrateStrong();
     }
-
-    _flashFrameColor(const Color(0xFFE53935));
-    _showNotFoundSnack(overrideMessage: message);
   }
 
-  /// معالجة المسح الناجح.
-  Future<void> _handleSuccessfulScan(String serial) async {
-    _isProcessing = true;
-
+  void _playSuccessFeedback() {
     SoundService.instance.setEnabled(SettingsService.instance.scanSound);
     SoundService.instance
         .setVibrationEnabled(SettingsService.instance.scanVibration);
@@ -238,13 +273,82 @@ class _ScannerScreenState extends State<ScannerScreen>
     if (SettingsService.instance.scanVibration) {
       SoundService.instance.vibrateMedium();
     }
+  }
 
+  /// معالجة المسح الخاطئ (تالف، محذوف، غير مسجل).
+  /// تحوي debounce موحّد لمنع تكرار الرسائل.
+  void _handleInvalidScan({required String message}) {
+    final now = DateTime.now();
+    if (_lastInvalidScan != null &&
+        now.difference(_lastInvalidScan!).inMilliseconds < 2000) {
+      return;
+    }
+    _lastInvalidScan = now;
+
+    _playErrorFeedback();
+    _flashFrameColor(const Color(0xFFE53935));
+
+    if (widget.cardBuilder != null) {
+      // مع وجود بطاقة: النتيجة تظهر في البطاقة بدل الرسالة الصغيرة.
+      setState(() => _lastOutcome = ScanOutcome.fail(message));
+    } else {
+      _showNotFoundSnack(overrideMessage: message);
+    }
+  }
+
+  /// معالجة المسح الناجح بدون شاشة مستدعية (بحث): تغلق الكاميرا وترجع الرقم.
+  Future<void> _handleSuccessfulScan(String serial) async {
+    _isProcessing = true;
+
+    _playSuccessFeedback();
     _flashFrameColor(const Color(0xFF3FB950));
 
     await Future.delayed(const Duration(milliseconds: 300));
 
     if (!mounted) return;
     Navigator.pop(context, serial);
+  }
+
+  /// معالجة المسح الناجح مع شاشة مستدعية: تبقى الكاميرا مفتوحة إلا إذا طُلب الإغلاق.
+  Future<void> _handleScanWithHandler(String serial) async {
+    _isProcessing = true;
+
+    ScanOutcome outcome;
+    try {
+      outcome = await widget.onScan!(serial);
+    } catch (_) {
+      outcome = const ScanOutcome.fail('حدث خطأ غير متوقع.');
+    }
+    if (!mounted) return;
+
+    if (outcome.success) {
+      _playSuccessFeedback();
+      _flashFrameColor(const Color(0xFF3FB950));
+    } else {
+      _playErrorFeedback();
+      _flashFrameColor(const Color(0xFFE53935));
+      if (widget.cardBuilder == null && outcome.message.isNotEmpty) {
+        _showNotFoundSnack(overrideMessage: outcome.message);
+      }
+    }
+    setState(() => _lastOutcome = outcome);
+
+    if (outcome.after != null) {
+      try {
+        await outcome.after!();
+      } catch (_) {}
+      if (!mounted) return;
+    }
+
+    if (outcome.close) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted) return;
+      Navigator.pop(context, serial);
+      return;
+    }
+
+    await Future.delayed(const Duration(milliseconds: 600));
+    if (mounted) _isProcessing = false;
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
@@ -276,8 +380,17 @@ class _ScannerScreenState extends State<ScannerScreen>
       return;
     }
 
-    // 5. الصيغة سليمة — ابحث عن العملية
+    // 5. الصيغة سليمة — تجاهل تكرار نفس الستيكر خلال لحظات (الكاميرا تبقى مفتوحة)
     final serial = decoded.serial!;
+    final now = DateTime.now();
+    if (_lastSerial == serial &&
+        _lastSerialTime != null &&
+        now.difference(_lastSerialTime!).inMilliseconds < 1500) {
+      return;
+    }
+    _lastSerial = serial;
+    _lastSerialTime = now;
+
     if (DataService.instance.isRetiredSerial(serial)) {
       _handleInvalidScan(message: 'ستيكر محذوف، استبدل بستيكر جديد');
       return;
@@ -288,13 +401,17 @@ class _ScannerScreenState extends State<ScannerScreen>
       _handleInvalidScan(message: 'الرقم غير مسجل في التطبيق.');
       return;
     }
-    if (op.status == OperationStatus.deleted) {
-      _handleInvalidScan(message: 'هذه العملية في سلة المحذوفات.');
+    if (op.status == OperationStatus.deleted && !widget.allowDeleted) {
+      _handleInvalidScan(message: 'هذا الطلب في سلة المحذوفات.');
       return;
     }
 
     // نجاح
-    await _handleSuccessfulScan(serial);
+    if (widget.onScan == null) {
+      await _handleSuccessfulScan(serial);
+    } else {
+      await _handleScanWithHandler(serial);
+    }
   }
 
   Widget _buildFloatingButton({
@@ -367,105 +484,100 @@ class _ScannerScreenState extends State<ScannerScreen>
     );
   }
 
-  Widget _buildScannerFrame() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const boxSize = 260.0;
-        final lineWidth = boxSize * 0.75;
+  Widget _buildScannerFrame(Rect frameRect) {
+    final lineWidth = _boxSize * 0.75;
 
-        return Center(
-          child: ScaleTransition(
-            scale: AlwaysStoppedAnimation(_pulseScale),
-            child: SizedBox(
-              width: boxSize,
-              height: boxSize,
-              child: Stack(
-                children: [
-                  _buildCorner(
-                      alignment: Alignment.topLeft,
-                      radius: const BorderRadius.only(
-                          topLeft: Radius.circular(12))),
-                  _buildCorner(
-                      alignment: Alignment.topRight,
-                      radius: const BorderRadius.only(
-                          topRight: Radius.circular(12))),
-                  _buildCorner(
-                      alignment: Alignment.bottomLeft,
-                      radius: const BorderRadius.only(
-                          bottomLeft: Radius.circular(12))),
-                  _buildCorner(
-                      alignment: Alignment.bottomRight,
-                      radius: const BorderRadius.only(
-                          bottomRight: Radius.circular(12))),
-                  AnimatedBuilder(
-                    animation: _scanLineController,
-                    builder: (context, _) {
-                      final top =
-                          20 + (_scanLineController.value * (boxSize - 40));
-                      return Positioned(
-                        top: top,
-                        left: (boxSize - lineWidth) / 2,
-                        child: Container(
-                          width: lineWidth,
-                          height: 2,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                _frameColor.withOpacity(0.0),
-                                _frameColor,
-                                _frameColor,
-                                _frameColor.withOpacity(0.0),
-                              ],
-                              stops: const [0.0, 0.2, 0.8, 1.0],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: _frameColor.withOpacity(0.6),
-                                blurRadius: 8,
-                                spreadRadius: 1,
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildOverlay() {
-    return IgnorePointer(
-      child: ColorFiltered(
-        colorFilter: ColorFilter.mode(
-          Colors.black.withOpacity(0.5),
-          BlendMode.srcOut,
-        ),
+    return Positioned(
+      left: frameRect.left,
+      top: frameRect.top,
+      width: _boxSize,
+      height: _boxSize,
+      child: ScaleTransition(
+        scale: AlwaysStoppedAnimation(_pulseScale),
         child: Stack(
           children: [
-            Container(
-              decoration: const BoxDecoration(
-                color: Colors.black,
-                backgroundBlendMode: BlendMode.dstOut,
-              ),
-            ),
-            Center(
-              child: Container(
-                width: 260,
-                height: 260,
-                decoration: BoxDecoration(
-                  color: Colors.black,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
+            _buildCorner(
+                alignment: Alignment.topLeft,
+                radius: const BorderRadius.only(topLeft: Radius.circular(12))),
+            _buildCorner(
+                alignment: Alignment.topRight,
+                radius: const BorderRadius.only(topRight: Radius.circular(12))),
+            _buildCorner(
+                alignment: Alignment.bottomLeft,
+                radius:
+                    const BorderRadius.only(bottomLeft: Radius.circular(12))),
+            _buildCorner(
+                alignment: Alignment.bottomRight,
+                radius:
+                    const BorderRadius.only(bottomRight: Radius.circular(12))),
+            AnimatedBuilder(
+              animation: _scanLineController,
+              builder: (context, _) {
+                final top = 20 + (_scanLineController.value * (_boxSize - 40));
+                return Positioned(
+                  top: top,
+                  left: (_boxSize - lineWidth) / 2,
+                  child: Container(
+                    width: lineWidth,
+                    height: 2,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          _frameColor.withOpacity(0.0),
+                          _frameColor,
+                          _frameColor,
+                          _frameColor.withOpacity(0.0),
+                        ],
+                        stops: const [0.0, 0.2, 0.8, 1.0],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _frameColor.withOpacity(0.6),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildOverlay(Rect frameRect) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: CustomPaint(
+          painter: _DimPainter(frameRect),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInfoCard(Rect frameRect) {
+    return Positioned(
+      top: frameRect.bottom + 16,
+      left: 16,
+      right: 16,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: kSurfaceColor,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.5),
+                blurRadius: 10,
+                offset: const Offset(0, 5)),
+          ],
+        ),
+        child: widget.cardBuilder!(context, _lastOutcome),
       ),
     );
   }
@@ -527,9 +639,9 @@ class _ScannerScreenState extends State<ScannerScreen>
               onTap: () => Navigator.pop(context),
             ),
           ),
-          title: const Text(
-            'مسح QR',
-            style: TextStyle(
+          title: Text(
+            widget.title,
+            style: const TextStyle(
                 color: kTextPrimary,
                 fontWeight: FontWeight.bold,
                 fontSize: 16),
@@ -544,56 +656,72 @@ class _ScannerScreenState extends State<ScannerScreen>
             ),
           ],
         ),
-        body: Stack(
-          children: [
-            if (!_permissionChecked)
-              const Center(child: CircularProgressIndicator())
-            else if (_hasCameraPermission)
-              MobileScanner(
-                controller: _controller,
-                onDetect: _onDetect,
-                errorBuilder: (context, error, child) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'تعذر فتح الكاميرا.\n${error.errorDetails?.message ?? error.errorCode.name}',
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  );
-                },
-              )
-            else
-              _buildPermissionPrompt(),
-            _buildOverlay(),
-            _buildScannerFrame(),
-            Positioned(
-              bottom: 100,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.7),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Text(
-                    'وجّه الكاميرا نحو رمز QR',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500),
-                  ),
-                ),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final frameRect = Rect.fromCenter(
+              center: Offset(
+                constraints.maxWidth / 2,
+                constraints.maxHeight / 2 - _boxLift,
               ),
-            ),
-          ],
+              width: _boxSize,
+              height: _boxSize,
+            );
+
+            return Stack(
+              children: [
+                if (!_permissionChecked)
+                  const Center(child: CircularProgressIndicator())
+                else if (_hasCameraPermission)
+                  MobileScanner(
+                    controller: _controller,
+                    onDetect: _onDetect,
+                    scanWindow: frameRect,
+                    errorBuilder: (context, error, child) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            'تعذر فتح الكاميرا.\n${error.errorDetails?.message ?? error.errorCode.name}',
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 14),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                else
+                  _buildPermissionPrompt(),
+                _buildOverlay(frameRect),
+                _buildScannerFrame(frameRect),
+                if (widget.cardBuilder != null) _buildInfoCard(frameRect),
+              ],
+            );
+          },
         ),
       ),
     );
   }
+}
+
+/// تعتيم الشاشة كلها ما عدا المربع.
+class _DimPainter extends CustomPainter {
+  final Rect hole;
+
+  _DimPainter(this.hole);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path.combine(
+      PathOperation.difference,
+      Path()..addRect(Offset.zero & size),
+      Path()
+        ..addRRect(RRect.fromRectAndRadius(hole, const Radius.circular(16))),
+    );
+    canvas.drawPath(path, Paint()..color = Colors.black.withOpacity(0.5));
+  }
+
+  @override
+  bool shouldRepaint(covariant _DimPainter oldDelegate) =>
+      oldDelegate.hole != hole;
 }

@@ -139,7 +139,7 @@ class DeliveryReceiptScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'هذا الوصل يتحدّث تلقائياً بعد كل عملية مسح طلب جديد',
+                    'هذا الوصل يتحدّث تلقائياً بعد كل مسح لطلب جديد',
                     style: TextStyle(
                       color: kTextSecondary.withOpacity(0.85),
                       fontSize: 11.5,

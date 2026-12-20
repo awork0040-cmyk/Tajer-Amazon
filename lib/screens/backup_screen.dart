@@ -500,7 +500,7 @@ class _BackupScreenState extends State<BackupScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${b.formattedSize} — ${b.customerCount} عميل — ${b.operationCount} عملية',
+                        '${b.formattedSize} — ${b.customerCount} عميل — ${b.operationCount} طلب',
                         style: const TextStyle(color: kTextSecondary, fontSize: 11),
                       ),
                     ],

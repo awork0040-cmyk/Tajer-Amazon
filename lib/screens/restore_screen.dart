@@ -206,7 +206,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
             const SizedBox(height: 6),
             _summaryRow('عدد العملاء', '${summary.customerCount}'),
             const SizedBox(height: 6),
-            _summaryRow('عدد العمليات', '${summary.operationCount}'),
+            _summaryRow('عدد الطلبات', '${summary.operationCount}'),
             if (summary.storeName.isNotEmpty) ...[
               const SizedBox(height: 6),
               _summaryRow('اسم المتجر', summary.storeName),
@@ -382,7 +382,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
             const Icon(Icons.check_circle, color: _green, size: 48),
             const SizedBox(height: 12),
             Text(
-              '$customerCount عميل — $operationCount عملية',
+              '$customerCount عميل — $operationCount طلب',
               style: const TextStyle(color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold),
               textAlign: TextAlign.center,
             ),
@@ -654,7 +654,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '${b.formattedSize} — ${b.customerCount} عميل — ${b.operationCount} عملية',
+                            '${b.formattedSize} — ${b.customerCount} عميل — ${b.operationCount} طلب',
                             style: const TextStyle(color: kTextSecondary, fontSize: 11),
                           ),
                         ],

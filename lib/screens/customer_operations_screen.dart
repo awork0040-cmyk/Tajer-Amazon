@@ -1,13 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
-import '../services/printer_service.dart';
-import '../services/template_service.dart';
 import '../services/sticker_print_helper.dart';
 import 'delivery_receipt_screen.dart';
 import 'scanner_screen.dart';
@@ -171,52 +166,128 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   }
 
   Future<void> _openScanner() async {
-    final unconfirmed = DataService.instance
+    final initialUnconfirmed = DataService.instance
         .getOperationsForCustomer(widget.customerId)
         .where((o) => o.status == OperationStatus.unconfirmed)
         .length;
-
-    if (unconfirmed == 0) {
+    if (initialUnconfirmed == 0) {
       _showSnack('تم تجهيز جميع الطلبات', _kGreen);
       return;
     }
+    final total = initialUnconfirmed;
+    Operation? lastOp;
+    bool allDone = false;
 
-    final serial = await Navigator.push<String>(
+    String fmt(int a) {
+      final s = a.toString();
+      final b = StringBuffer();
+      for (int i = 0; i < s.length; i++) {
+        if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+        b.write(s[i]);
+      }
+      return b.toString();
+    }
+
+    Future<ScanOutcome> handleScan(String serial) async {
+      final op = DataService.instance.getOperationBySerial(serial);
+      if (op == null || op.status == OperationStatus.deleted) {
+        return const ScanOutcome.fail('لا يوجد طلب بهذا الرمز');
+      }
+      if (op.customerId != widget.customerId) {
+        return const ScanOutcome.fail('هذا الطلب لا يخص هذا العميل');
+      }
+      lastOp = op;
+      if (op.status != OperationStatus.unconfirmed) {
+        return const ScanOutcome.fail('هذا الطلب ليس في حالة انتظار التأكيد');
+      }
+      DataService.instance.confirmOperation(op.id);
+      final remaining = DataService.instance
+          .getOperationsForCustomer(widget.customerId)
+          .where((o) => o.status == OperationStatus.unconfirmed)
+          .length;
+      if (remaining == 0) {
+        allDone = true;
+        return ScanOutcome.ok(
+            message: 'تم تأكيد الطلب ${op.serial}', close: true);
+      }
+      return ScanOutcome.ok(message: 'تم تأكيد الطلب ${op.serial}');
+    }
+
+    Widget buildCard(BuildContext ctx, ScanOutcome? last) {
+      final remaining = DataService.instance
+          .getOperationsForCustomer(widget.customerId)
+          .where((o) => o.status == OperationStatus.unconfirmed)
+          .length;
+      final done = total - remaining;
+      final op = lastOp;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'تم تجهيز $done من $total',
+            style: const TextStyle(
+                color: kPrimary, fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          if (op == null && last == null) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'وجّه الكاميرا نحو ستيكر الطلب',
+              style: TextStyle(color: kTextSecondary, fontSize: 13),
+            ),
+          ],
+          if (op != null) ...[
+            const SizedBox(height: 10),
+            Divider(color: Colors.white.withOpacity(0.1), height: 1),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.customerName,
+                    style: const TextStyle(
+                        color: kTextPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Text(
+                  '${fmt(op.amount)} د.ع',
+                  style: const TextStyle(
+                      color: kTextPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ],
+          if (last != null && last.message.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              last.message,
+              style: TextStyle(
+                  color: last.success ? _kGreen : _kDanger,
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold),
+            ),
+          ],
+        ],
+      );
+    }
+
+    await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const ScannerScreen()),
+      MaterialPageRoute(
+        builder: (_) => ScannerScreen(
+          title: 'طلبات ${widget.customerName}',
+          onScan: handleScan,
+          cardBuilder: buildCard,
+        ),
+      ),
     );
-    if (serial == null || serial.isEmpty || !mounted) return;
-
-    final op = DataService.instance.getOperationBySerial(serial);
-    if (op == null || op.status == OperationStatus.deleted) {
-      _showSnack('لا توجد عملية بهذا الرمز', _kDanger);
-      return;
-    }
-
-    if (op.customerId != widget.customerId) {
-      _showSnack('هذا الطلب لا يخص هذا العميل', _kDanger);
-      return;
-    }
-
-    if (op.status != OperationStatus.unconfirmed) {
-      _showSnack('هذا الطلب ليس في حالة انتظار التأكيد', _kOrange);
-      return;
-    }
-
-    DataService.instance.confirmOperation(op.id);
-
-    final remaining = DataService.instance
-        .getOperationsForCustomer(widget.customerId)
-        .where((o) => o.status == OperationStatus.unconfirmed)
-        .length;
-
-    if (remaining == 0) {
-      _showCompletionDialog();
-    } else {
-      _showSnack('تم تأكيد الطلب ${op.serial}', _kGreen);
-    }
+    if (!mounted) return;
+    if (allDone) _showCompletionDialog();
   }
-
   void _showCompletionDialog() {
     showDialog(
       context: context,
@@ -349,7 +420,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       if (newPrice == op.amount) return;
       final updated = DataService.instance.updateOperation(op.id, newAmount: newPrice);
       if (updated == null) {
-        _showSnack('تعذر تحديث العملية', _kDanger);
+        _showSnack('تعذر تحديث الطلب', _kDanger);
         return;
       }
       _showSnack('تم تحديث السعر برقم تسلسل جديد', _kGreen);

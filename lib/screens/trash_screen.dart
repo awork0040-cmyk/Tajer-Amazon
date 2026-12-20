@@ -252,7 +252,7 @@ class _TrashScreenState extends State<TrashScreen> {
   Future<void> _permanentlyDeleteCustomer(MockCustomer c) async {
     final confirmed = await _confirmDialog(
       title: 'حذف نهائي',
-      message: 'سيتم حذف العميل "${c.primaryName}" وكل عملياته نهائياً.\nلا يمكن التراجع عن هذا الإجراء.',
+      message: 'سيتم حذف العميل "${c.primaryName}" وكل طلباته نهائياً.\nلا يمكن التراجع عن هذا الإجراء.',
       confirmLabel: 'حذف نهائي',
       confirmColor: _red,
     );
