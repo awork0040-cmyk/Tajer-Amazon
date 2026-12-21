@@ -583,7 +583,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       toolbarHeight: 70,
       leadingWidth: 70,
       leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
-      title: const Text('البيع السريع', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+      title: const Text('البيع المباشر', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
     );
   }
 

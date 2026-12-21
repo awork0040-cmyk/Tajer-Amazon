@@ -21,6 +21,7 @@ class SettingsService extends ChangeNotifier {
   bool _keepScreenOn = false;
   double _volumeLevel = 0.7;
   double _vibrationLevel = 0.5;
+  ThemeMode _themeMode = ThemeMode.system;
 
   bool _initialized = false;
   File? _settingsFile;
@@ -37,6 +38,7 @@ class SettingsService extends ChangeNotifier {
   bool get keepScreenOn => _keepScreenOn;
   double get volumeLevel => _volumeLevel;
   double get vibrationLevel => _vibrationLevel;
+  ThemeMode get themeMode => _themeMode;
 
   // ═══════════════════════════════════════════════════════════
   // دوال مساعدة
@@ -102,6 +104,7 @@ class SettingsService extends ChangeNotifier {
       _keepScreenOn = (json['keepScreenOn'] as bool?) ?? false;
       _volumeLevel = (json['volumeLevel'] as num?)?.toDouble() ?? 0.7;
       _vibrationLevel = (json['vibrationLevel'] as num?)?.toDouble() ?? 0.5;
+      _themeMode = ThemeMode.values.firstWhere((m) => m.name == (json['themeMode'] as String?), orElse: () => ThemeMode.system);
 
       notifyListeners();
     } catch (_) {
@@ -123,6 +126,7 @@ class SettingsService extends ChangeNotifier {
         'keepScreenOn': _keepScreenOn,
         'volumeLevel': _volumeLevel,
         'vibrationLevel': _vibrationLevel,
+        'themeMode': _themeMode.name,
       };
 
       await file.writeAsString(const JsonEncoder.withIndent('  ').convert(json));
@@ -197,6 +201,13 @@ class SettingsService extends ChangeNotifier {
     _keepScreenOn = false;
     _volumeLevel = 0.7;
     _vibrationLevel = 0.5;
+    _save();
+    notifyListeners();
+  }
+
+
+  void setThemeMode(ThemeMode v) {
+    _themeMode = v;
     _save();
     notifyListeners();
   }

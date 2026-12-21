@@ -112,15 +112,6 @@ class SoundsVibrationScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   _buildSectionCard(
-                    title: 'العرض',
-                    icon: Icons.phone_android,
-                    children: [
-                      _buildSwitchRow('إبقاء الشاشة مضاءة', s.keepScreenOn,
-                          (v) => s.setKeepScreenOn(v)),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSectionCard(
                     title: 'التحكم العام',
                     icon: Icons.tune,
                     children: [

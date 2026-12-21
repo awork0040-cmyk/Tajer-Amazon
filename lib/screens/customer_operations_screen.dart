@@ -334,7 +334,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                     onPressed: () {
                       Navigator.pop(ctx);
                       Future.delayed(const Duration(milliseconds: 150), () {
-                        if (mounted) _showReceiptNow();
+                        if (mounted) _showReceiptNow(exitAfterClose: true);
                       });
                     },
                     style: ElevatedButton.styleFrom(
@@ -354,7 +354,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     );
   }
 
-  void _showReceiptNow() {
+  Future<void> _showReceiptNow({bool exitAfterClose = false}) async {
     final customer = DataService.instance.getCustomerById(widget.customerId);
     if (customer == null) return;
     final ops = _getVisibleOps().where((o) => o.status == OperationStatus.confirmed).toList();
@@ -362,7 +362,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     final total = ops.fold<int>(0, (s, o) => s + o.amount);
     final latest = ops.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
 
-    showDialog(
+    await showDialog(
       context: context,
       builder: (_) => DeliveryReceiptScreen(
         customer: customer,
@@ -371,6 +371,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
         dateTime: latest,
       ),
     );
+    if (exitAfterClose && mounted) Navigator.pop(context);
   }
 
   void _onDeliverToDriver(String customerName) {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'utils/constants.dart';
+import 'theme/app_theme.dart';
 import 'services/data_service.dart';
 import 'services/settings_service.dart';
 import 'screens/home_screen.dart';
@@ -38,6 +38,7 @@ class _TajerAmazonAppState extends State<TajerAmazonApp> {
 
   void _onSettingsChanged() {
     _applyWakelock();
+    if (mounted) setState(() {});
   }
 
   Future<void> _applyWakelock() async {
@@ -58,18 +59,9 @@ class _TajerAmazonAppState extends State<TajerAmazonApp> {
     return MaterialApp(
       title: 'تاجر أمازون',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: kScaffoldBg,
-        primaryColor: kPrimary,
-        pageTransitionsTheme: const PageTransitionsTheme(
-          builders: {
-            TargetPlatform.android: ZoomPageTransitionsBuilder(),
-            TargetPlatform.iOS: ZoomPageTransitionsBuilder(),
-            TargetPlatform.windows: ZoomPageTransitionsBuilder(),
-          },
-        ),
-      ),
+      theme: buildLightTheme(),
+      darkTheme: buildDarkTheme(),
+      themeMode: SettingsService.instance.themeMode,
       builder: (context, child) {
         return Directionality(
           textDirection: TextDirection.rtl,

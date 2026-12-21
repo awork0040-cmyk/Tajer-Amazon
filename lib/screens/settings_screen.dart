@@ -5,6 +5,7 @@ import 'data_management_screen.dart';
 import 'app_info_screen.dart';
 import 'whatsapp_messages_screen.dart';
 import 'sounds_vibration_screen.dart';
+import 'display_theme_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({Key? key}) : super(key: key);
@@ -75,6 +76,15 @@ class SettingsScreen extends StatelessWidget {
                 icon: Icons.print,
                 color: const Color(0xFF4CAF50),
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrinterSettingsScreen())),
+              ),
+              const SizedBox(height: 12),
+              _buildListCard(
+                context: context,
+                title: 'الشاشة والمظهر',
+                subtitle: 'الوضع الفاتح/الداكن وإبقاء الشاشة مضاءة',
+                icon: Icons.brightness_6,
+                color: kPrimary,
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisplayThemeScreen())),
               ),
               const SizedBox(height: 12),
               _buildListCard(
