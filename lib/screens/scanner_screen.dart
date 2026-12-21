@@ -647,11 +647,20 @@ class _ScannerScreenState extends State<ScannerScreen>
                 fontSize: 16),
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: _buildFloatingButton(
-                icon: _torchOn ? Icons.flash_on : Icons.flash_off,
-                onTap: _toggleTorch,
+            SizedBox(
+              width: 70,
+              child: Center(
+                child: ValueListenableBuilder(
+                  valueListenable: _controller,
+                  builder: (context, state, child) {
+                    return _buildFloatingButton(
+                      icon: state.torchState == TorchState.on
+                          ? Icons.flash_on
+                          : Icons.flash_off,
+                      onTap: _toggleTorch,
+                    );
+                  },
+                ),
               ),
             ),
           ],

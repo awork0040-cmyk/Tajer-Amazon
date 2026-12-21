@@ -635,6 +635,12 @@ class DataService extends ChangeNotifier {
   List<Operation> getOperationsForCustomer(String customerId) {
     return _operations.where((o) => o.customerId == customerId).toList();
   }
+  List<Operation> getConfirmedOperationsInBatch(String customerId, String batchKey) {
+    return _operations.where((o) =>
+        o.customerId == customerId &&
+        o.status == OperationStatus.confirmed &&
+        (_operationBatchMap[o.id] ?? "${customerId}_default_confirmed") == batchKey).toList();
+  }
 
   List<Operation> getDisplayableOperationsForCustomer(String customerId) {
     return _operations

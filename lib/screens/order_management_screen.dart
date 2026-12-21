@@ -5,7 +5,6 @@ import '../services/data_service.dart';
 import '../widgets/animated_list_item.dart';
 import 'customer_operations_screen.dart' as cust_ops;
 import 'customer_profile_screen.dart';
-import 'delivery_receipt_screen.dart';
 import 'scanner_screen.dart';
 import 'trash_screen.dart';
 
@@ -147,7 +146,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       content: Text(msg),
       backgroundColor: color,
       behavior: SnackBarBehavior.floating,
-      duration: const Duration(seconds: 1),
+      duration: const Duration(seconds: 2),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ));
   }
@@ -170,7 +169,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       return;
     }
 
-    Navigator.push(
+    final r = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => cust_ops.CustomerOperationsScreen(
@@ -178,9 +177,11 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           customerName: info.customerName,
           highlightedOperationId: info.operation.id,
           hideScanner: info.isConfirmed,
+          batchKey: info.batchKey,
         ),
       ),
     );
+    if (r == true && mounted) _showSnack('تم التسليم للسائق', kGreen);
   }
 
   void _showDeliveryWarning(OperationCardInfo info) {
@@ -287,23 +288,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     );
   }
 
-  void _showReceiptDialog(String customerId, String customerName, List<Operation> ops) {
-    final customer = DataService.instance.getCustomerById(customerId);
-    if (customer == null || ops.isEmpty) return;
-    final total = ops.fold<int>(0, (sum, o) => sum + o.amount);
-    final latestDate = ops.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
-
-    showDialog(
-      context: context,
-      builder: (_) => DeliveryReceiptScreen(
-        customer: customer,
-        operations: ops,
-        totalAmount: total,
-        dateTime: latestDate,
-      ),
-    );
-  }
-
   void _openFullDeliveryScreen(String customerId, String customerName, {required bool isDeliveredTab, String? groupKey}) {
     Navigator.push(
       context,
@@ -358,65 +342,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                     elevation: 0,
                   ),
                   child: const Text('تأكيد الإلغاء', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _onDeliverToDriver(String customerId, String customerName, {List<Operation>? targetOps}) {
-    final confirmedOps = targetOps ??
-        DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.confirmed).toList();
-    if (confirmedOps.isEmpty) return;
-
-    final total = confirmedOps.fold<int>(0, (s, o) => s + o.amount);
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('تسليم للسائق', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text(
-          'هل تريد تسليم طلبات العميل "$customerName" للسائق؟\nسيتم نقل ${confirmedOps.length} طلب (${_formatAmount(total)} د.ع) إلى حالة "جاري التوصيل".',
-          style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    // تسليم المجموعة كلها بوقت بداية موحّد
-                    DataService.instance.deliverOperationsToDriver(
-                      confirmedOps.map((o) => o.id).toList(),
-                    );
-                    Navigator.pop(ctx);
-                    _showSnack('تم التسليم للسائق', kSilver);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimary.withOpacity(0.78),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('تسليم', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
                 ),
               ),
             ],
@@ -1055,17 +980,19 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                 color: Colors.transparent,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(16),
-                  onTap: () {
-                    Navigator.push(
+                  onTap: () async {
+                    final r = await Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => cust_ops.CustomerOperationsScreen(
                           customerId: card.customerId,
                           customerName: card.customerName,
                           hideScanner: true,
+                          batchKey: card.batchKey,
                         ),
                       ),
                     );
+                    if (r == true && mounted) _showSnack('تم التسليم للسائق', kGreen);
                   },
                   onLongPress: () => _showCardLongPressSheet(
                     customerId: card.customerId,
@@ -1092,38 +1019,6 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 alertColor: hasUnconfirmed ? kOrange : null,
                                 alertIcon: Icons.hourglass_top,
                                 alertCount: hasUnconfirmed ? _countOps(card.customerId, OperationStatus.unconfirmed) : 0,
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextButton(
-                                      onPressed: () => _showReceiptDialog(card.customerId, card.customerName, card.operations),
-                                      style: TextButton.styleFrom(
-                                        backgroundColor: kPrimary.withOpacity(0.15),
-                                        padding: const EdgeInsets.symmetric(vertical: 14),
-                                        minimumSize: const Size(0, 46),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      ),
-                                      child: const Text('الوصل', style: TextStyle(color: kPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: ElevatedButton(
-                                      onPressed: () => _onDeliverToDriver(card.customerId, card.customerName, targetOps: card.operations),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: kPrimary.withOpacity(0.78),
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(vertical: 14),
-                                        minimumSize: const Size(0, 46),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        elevation: 0,
-                                      ),
-                                      child: const Text('تسليم للسائق', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                                    ),
-                                  ),
-                                ],
                               ),
                             ],
                           ),
@@ -1175,11 +1070,11 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         // تاريخ بداية دخول البطاقة إلى المرحلة (ثابت)
         final cardDate = _groupStartFor(groupKey, ops);
 
-        Color stripColor = isDelivery ? kSilver : kOrange;
+        Color stripColor = isDelivery ? kSoftWhite : kOrange;
         if (isDeliveredSubTab) stripColor = kSoftWhite;
 
         // توحيد وضوح نصوص بطاقة «تم التوصيل» مع بطاقة «جاري التوصيل»
-        final Color textAccent = isDeliveredSubTab ? kSilver : stripColor;
+        final Color textAccent = (isDelivery || isDeliveredSubTab) ? kSilver : stripColor;
 
         return AnimatedListItem(
           key: ValueKey('${tabIndex}_${_deliverySubTab}_$groupKey'),

@@ -9,6 +9,7 @@ import 'scanner_screen.dart';
 
 const Color _kOrange = Color(0xFFF0883E);
 const Color _kGreen = Color(0xFF3FB950);
+const Color kSilver = Color(0xFFB0BEC5);
 const Color _kDanger = Color(0xFFE53935);
 
 class CustomerOperationsScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class CustomerOperationsScreen extends StatefulWidget {
   final bool autoOpenScanner;
   final bool hideScanner;
   final String? highlightedOperationId;
+  final String? batchKey;
 
   const CustomerOperationsScreen({
     Key? key,
@@ -24,6 +26,7 @@ class CustomerOperationsScreen extends StatefulWidget {
     required this.customerName,
     this.autoOpenScanner = false,
     this.hideScanner = false,
+    this.batchKey,
     this.highlightedOperationId,
   }) : super(key: key);
 
@@ -62,6 +65,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
 
   List<Operation> _getVisibleOps() {
     if (widget.hideScanner) {
+      if (widget.batchKey != null) return DataService.instance.getConfirmedOperationsInBatch(widget.customerId, widget.batchKey!);
       return DataService.instance
           .getOperationsForCustomer(widget.customerId)
           .where((o) => o.status == OperationStatus.confirmed)
@@ -198,7 +202,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       }
       lastOp = op;
       if (op.status != OperationStatus.unconfirmed) {
-        return const ScanOutcome.fail('هذا الطلب ليس في حالة انتظار التأكيد');
+        return const ScanOutcome.fail('هذا الطلب قد تم تجهيزه');
       }
       DataService.instance.confirmOperation(op.id);
       final remaining = DataService.instance
@@ -353,10 +357,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   void _showReceiptNow() {
     final customer = DataService.instance.getCustomerById(widget.customerId);
     if (customer == null) return;
-    final ops = DataService.instance
-        .getOperationsForCustomer(widget.customerId)
-        .where((o) => o.status == OperationStatus.confirmed)
-        .toList();
+    final ops = _getVisibleOps().where((o) => o.status == OperationStatus.confirmed).toList();
     if (ops.isEmpty) return;
     final total = ops.fold<int>(0, (s, o) => s + o.amount);
     final latest = ops.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
@@ -372,6 +373,60 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     );
   }
 
+  void _onDeliverToDriver(String customerName) {
+    final confirmedOps = _getVisibleOps().where((o) => o.status == OperationStatus.confirmed).toList();
+    if (confirmedOps.isEmpty) return;
+    final total = confirmedOps.fold<int>(0, (s, o) => s + o.amount);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('تسليم للسائق', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+        content: Text(
+          'هل تريد تسليم طلبات العميل "$customerName" للسائق؟\nسيتم نقل ${confirmedOps.length} طلب (${_formatAmount(total)} د.ع) إلى حالة "جاري التوصيل".',
+          style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
+          textAlign: TextAlign.center,
+        ),
+        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    DataService.instance.deliverOperationsToDriver(
+                      confirmedOps.map((o) => o.id).toList(),
+                    );
+                    Navigator.pop(ctx);
+                    Navigator.pop(context, true);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimary.withOpacity(0.78),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                  ),
+                  child: const Text('تسليم', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
   Future<void> _editOperationPrice(Operation op) async {
     final controller = TextEditingController(text: op.amount.toString());
     final newPrice = await showDialog<int>(
@@ -647,7 +702,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
               .where((o) => o.status == OperationStatus.confirmed)
               .length;
           final totalAmount = ops.fold<int>(0, (sum, o) => sum + o.amount);
-          final bool canViewReceipt = confirmedCount > 0;
+          final bool canViewReceipt = ops.any((o) => o.status == OperationStatus.confirmed);
 
           return Scaffold(
             backgroundColor: kScaffoldBg,
@@ -734,21 +789,46 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                       padding: const EdgeInsets.all(10),
                       child: SizedBox(
                         height: 55,
-                        child: ElevatedButton(
-                          onPressed: canViewReceipt ? _showReceiptNow : null,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: canViewReceipt ? _kGreen : const Color(0xFF1C2733),
-                            disabledBackgroundColor: const Color(0xFF1C2733),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          child: Text(
-                            'الوصل',
-                            style: TextStyle(
-                              color: canViewReceipt ? Colors.white : Colors.white38,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: canViewReceipt ? _showReceiptNow : null,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: canViewReceipt ? _kGreen : const Color(0xFF1C2733),
+                                  disabledBackgroundColor: const Color(0xFF1C2733),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                ),
+                                child: Text(
+                                  'الوصل',
+                                  style: TextStyle(
+                                    color: canViewReceipt ? Colors.white : Colors.white38,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: canViewReceipt ? () => _onDeliverToDriver(widget.customerName) : null,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: canViewReceipt ? kPrimary.withOpacity(0.78) : const Color(0xFF1C2733),
+                                  disabledBackgroundColor: const Color(0xFF1C2733),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                ),
+                                child: Text(
+                                  'تسليم للسائق',
+                                  style: TextStyle(
+                                    color: canViewReceipt ? Colors.white : Colors.white38,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
