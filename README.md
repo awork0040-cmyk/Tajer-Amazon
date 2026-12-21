@@ -1,5 +1,5 @@
 # سجل التطبيق الكامل
-<!-- NEXT_ID: 9 -->
+<!-- NEXT_ID: 10 -->
 
 ## فهرس
 <!-- TOC_START -->
@@ -10,6 +10,7 @@
 - SCANNER-UNIFIED | كاميرا المسح الموحدة
 - SORTING-CAMERA | كاميرا الفرز
 - STATUS-LABELS | كلمات وألوان الحالة
+- THEME-MODE | نظام الأوضاع (داكن/فاتح/تلقائي)
 - WORDING | توحيد كلمة طلب
 <!-- TOC_END -->
 
@@ -76,3 +77,13 @@
 
 - 2026-12-20 | ملاحظة | flutter analyze: 0 أخطاء ونحو 325 تنبيه شكلي (withOpacity وغيره) لم تُلمس
 - 2026-12-20 | تعديل | حذف استيرادات زائدة حددها flutter analyze | السبب: تنظيف الكود بطلب المستخدم، ولا يؤثر على الشغل
+
+## THEME-MODE | نظام الأوضاع (داكن/فاتح/تلقائي)
+> حالة: الأساس مكتمل، الربط مؤجل | ملفات: lib/theme/app_theme.dart، lib/screens/display_theme_screen.dart، lib/services/settings_service.dart، lib/main.dart، lib/screens/settings_screen.dart، lib/screens/sounds_vibration_screen.dart | آخر تحديث: 2026-12-21
+
+- 2026-12-21 | إضافة | شاشة display_theme_screen.dart — RadioListTile ×3 (نظام/فاتح/داكن) + SwitchListTile keepScreenOn + سهم 3D + بطاقات 3D + RadioThemeData/SwitchThemeData مثبتة | السبب: واجهة تبديل الوضع ونقل keepScreenOn
+- 2026-12-21 | إضافة | بطاقة «الشاشة والمظهر» في settings_screen (ثاني بطاقة بعد الطابعة، icon brightness_6، color kPrimary) | السبب: الوصول للشاشة الجديدة
+- 2026-12-21 | حذف | قسم «العرض» (keepScreenOn) من sounds_vibration_screen | السبب: نقل الخيار لمكانه الجديد
+- 2026-12-21 | تعديل | main.dart: theme/darkTheme/themeMode + setState عند تغيير الإعدادات + حذف import constants.dart | السبب: ربط الوضع مع MaterialApp
+- 2026-12-21 | إضافة | settings_service: themeMode field/getter/setter + load/save | السبب: حفظ الوضع
+- 2026-12-21 | إضافة | lib/theme/app_theme.dart — AppColors + DarkPalette + LightPalette + buildDarkTheme/buildLightTheme | السبب: مصدر الألوان الموحد (صفر تغيير بصري)
