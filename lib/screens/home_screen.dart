@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../services/data_service.dart';
+import '../services/sound_service.dart';
 import 'quick_sale_screen.dart';
 import 'order_management_screen.dart';
 import 'sorting_screen.dart';
@@ -123,7 +124,10 @@ class HomeScreen extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
+        onTap: () {
+          SoundService.instance.playTap();
+          onTap();
+        },
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: _neumorphicDecoration(),

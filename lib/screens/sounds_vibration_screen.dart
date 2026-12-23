@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../services/settings_service.dart';
+import '../services/sound_service.dart';
 
 class SoundsVibrationScreen extends StatelessWidget {
   const SoundsVibrationScreen({Key? key}) : super(key: key);
@@ -107,7 +108,10 @@ class SoundsVibrationScreen extends StatelessWidget {
                     icon: Icons.touch_app,
                     children: [
                       _buildSwitchRow('صوت عند الضغط على زر', s.buttonSound,
-                          (v) => s.setButtonSound(v)),
+                          (v) {
+                        s.setButtonSound(v);
+                        if (v) SoundService.instance.playTap();
+                      }),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -116,10 +120,16 @@ class SoundsVibrationScreen extends StatelessWidget {
                     icon: Icons.tune,
                     children: [
                       _buildSliderRow('مستوى الصوت', Icons.volume_up,
-                          s.volumeLevel, (v) => s.setVolumeLevel(v)),
+                          s.volumeLevel, (v) => s.setVolumeLevel(v), onChangeEnd: (_) {
+                        SoundService.instance.setEnabled(true);
+                        SoundService.instance.playScan();
+                      }),
                       const SizedBox(height: 8),
                       _buildSliderRow('قوة الاهتزاز', Icons.vibration,
-                          s.vibrationLevel, (v) => s.setVibrationLevel(v)),
+                          s.vibrationLevel, (v) => s.setVibrationLevel(v), onChangeEnd: (_) {
+                        SoundService.instance.setVibrationEnabled(true);
+                        SoundService.instance.vibrateMedium();
+                      }),
                     ],
                   ),
                   const SizedBox(height: 20),
@@ -219,7 +229,8 @@ class SoundsVibrationScreen extends StatelessWidget {
   }
 
   Widget _buildSliderRow(
-      String label, IconData icon, double value, ValueChanged<double> onChanged) {
+      String label, IconData icon, double value, ValueChanged<double> onChanged,
+      {ValueChanged<double>? onChangeEnd}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -230,7 +241,7 @@ class SoundsVibrationScreen extends StatelessWidget {
             Text(label,
                 style: const TextStyle(color: kTextPrimary, fontSize: 14)),
             const Spacer(),
-            Text('${(value * 100).round()}%',
+            Text('${(value.clamp(0.1, 1.0) * 100).round()}%',
                 style: const TextStyle(
                     color: kPrimary,
                     fontSize: 13,
@@ -238,10 +249,14 @@ class SoundsVibrationScreen extends StatelessWidget {
           ],
         ),
         Slider(
-          value: value,
+          min: 0.1,
+          max: 1.0,
+          divisions: 9,
+          value: value.clamp(0.1, 1.0),
           activeColor: kPrimary,
           inactiveColor: kPrimary.withOpacity(0.2),
           onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
         ),
       ],
     );

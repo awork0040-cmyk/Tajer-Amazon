@@ -1,92 +1,42 @@
 # السجل الحي
-> آخر تحديث: 2026-12-21
+> آخر تحديث: 2026-12-23
 
 ## الحالة الحالية
-- نشط: THEME-MODE, SCANNER-UNIFIED, SCANNER-ORDERS, SCANNER-SEARCH, SORTING-CAMERA, QR-VIEWER, STATUS-LABELS
+- نشط: THEME-MODE, SCANNER-UNIFIED, SCANNER-ORDERS, SCANNER-SEARCH, SORTING-CAMERA, QR-VIEWER, STATUS-LABELS, LIST-ANIMATION, PRICE-LIMIT, SOUND-VIBRATION
 - معطّل: لا شيء
 
 ## المهمة الحالية
-- THEME-MODE: نظام 3 أوضاع (داكن/فاتح/تلقائي) — الأساس مكتمل. الربط التدريجي للشاشات مؤجل لجرد المستخدم.
-- قائمة النقاط الثمانية (0–8): 0–7 مكتوبة بالكود، 4 و8 لسه ما بدأت.
+- لا توجد مهمة مفتوحة. تم إغلاق تعديلات SOUND-VIBRATION بالكود، وبانتظار بناء APK واختبارها فعلياً على الموبايل مع باقي النقاط المؤجلة.
 
 ## ما أُنجز في آخر جلسة
 
-### THEME-MODE — أساس نظام الأوضاع الثلاثة
-
-- **lib/theme/app_theme.dart (جديد)**:
-  - AppColors extends ThemeExtension (orange/green/silver/softWhite/red)
-  - DarkPalette: نسخ حرفي لـ constants.dart الحالي (7 ألوان) — صفر تغيير بصري
-  - LightPalette: ألوان فاتحة جديدة (scaffold #F5F7FA، surface #FFFFFF، text #1A1A1A...)
-  - buildDarkTheme() + buildLightTheme() مع pageTransitionsTheme
-
-- **settings_service.dart**:
-  - ThemeMode _themeMode = ThemeMode.system
-  - getter themeMode + setter setThemeMode (نفس نمط الباقي: _save + notifyListeners)
-  - _load: قراءة themeMode بـ ThemeMode.values.firstWhere (fallback system)
-  - _save: كتابة 'themeMode': _themeMode.name
-
-- **main.dart**:
-  - theme: buildLightTheme()، darkTheme: buildDarkTheme()، themeMode: SettingsService.instance.themeMode
-  - _onSettingsChanged: أُضيف setState(() {}) → MaterialApp يعيد البناء فوراً عند تغيير الإعدادات
-  - حُذف import 'utils/constants.dart' (غير مستخدم بعد الاستبدال)
-
-- **lib/screens/display_theme_screen.dart (جديد، 152 سطر)**:
-  - RadioListTile × 3 (ThemeMode.system / light / dark) — RadioThemeData مثبّت (selected = kPrimary، غير مختار = kTextSecondary)
-  - SwitchListTile لـ keepScreenOn — SwitchThemeData مثبّت (thumb/track أزرق/رمادي)
-  - سهم 3D (_buildFloatingButton) + بطاقات 3D (_neumorphicDecoration) — نفس نمط settings_screen
-  - عند التغيير: setter → حفظ + notifyListeners → MaterialApp يعيد البناء
-  - ألوان الراديو/Switch ثابتة — ما تتبع الثيم لحد ربط الشاشات (متعمّد: توحيد مع الباقي)
-
-- **settings_screen.dart**:
-  - بطاقة جديدة «الشاشة والمظهر» (ثاني بطاقة بعد الطابعة، قبل الأصوات)
-  - icon: Icons.brightness_6، color: kPrimary (كانت بنفسجية 0xFF9C27B0 — غُيّرت بطلب المستخدم)
-  - onTap: Navigator.push → DisplayThemeScreen
-
-- **sounds_vibration_screen.dart**:
-  - حُذف قسم «العرض» (keepScreenOn) — انتقل لـ display_theme_screen
-
-### flutter analyze (بعد التعديلات)
-- 0 errors / 0 warnings / 329 info (325 قديمة + 4 جديدة من شاشتنا: withOpacity/groupValue/onChanged/super_parameters)
-- لا جديد يستاهل الإصلاح — كلها أسلوب المشروع
+### SOUND-VIBRATION (نقطة 8)
+- الملفات المعدلة: `lib/services/sound_service.dart`، `lib/screens/sounds_vibration_screen.dart`، `lib/screens/home_screen.dart`، `lib/widgets/shared_widgets.dart`، وإضافة `assets/audio/tap.mp3` (1536 بايت) وحذف `transition.mp3`
+- نتيجة الفحص: `volumeLevel` و `vibrationLevel` و `scanSound`/`scanVibration`/`errorVibration` كانت مربوطة أصلاً، والمشاكل الفعلية كانت غياب المعاينة الفورية، تجاهل `vibrateLight()` للشدة، الحد الأدنى `1%`، وتعطّل `buttonSound`/`playTap()`
+- السلايدرات: ضبط الحد من `0.1` إلى `1.0` (`10%–100%`) بخطوات `10%` (`divisions: 9`) لأن `1%` غير محسوس/غير مسموع مع وجود سويتش إيقاف منفصل، مع إضافة معاينة `onChangeEnd` (`playScan()` للصوت و `vibrateMedium()` للاهتزاز)
+- الاهتزاز: ربط `vibrateLight()` بـ `_strength` وتأمين `amplitude` داخل `.clamp(1, 255)`
+- صوت الضغط (`buttonSound` / `playTap`): تفعيل `playTap()` على `audio/tap.mp3` مستقلاً عن `_enabled` (يفحص `buttonSound` مباشرة حتى لا يكتمه إطفاء صوت المسح). استخدمت 3 مشغّلات بالتناوب (`_tapPlayers`) مع `PlayerMode.lowLatency` لأندرويد وحماية زمنية `45ms` لتفادي التعلّق عند الضغط السريع المتكرر (ظهر التعليق بالمتصفح قبل هذا الإصلاح)
+- نقاط استدعاء `playTap()`: معاينة تشغيل سويتش `buttonSound` بـ `sounds_vibration_screen.dart`، أزرار الرئيسية الـ 6 عبر الدالة المشتركة بـ `home_screen.dart`، وفي `shared_widgets.dart` (زر الأيقونة المشترك، زري الإلغاء والتأكيد، وعناصر القوائم المشتركة)
+- تنظيف: حذف `_transitionPlayer` و `playTransition()` من `sound_service.dart` بعد حذف `transition.mp3` (لا توجد استدعاءات أخرى في `lib/`)
+- الفحص والحالة: `flutter analyze` نظيف (أخطاء 0، تحذيرات 0) على تعديلات السلايدرات و `home_screen` و `shared_widgets`؛ آخر خطوتين (تجميع المشغّلات وحذف `playTransition`) أكد المستخدم نجاحهما بـ «تم» دون لصق مخرجات `analyze`. الحالة: مكتمل بالكود / غير مختبَر على APK والموبايل بعد (الصوت جُرّب على المتصفح فقط)
 
 ## ما واقف/مؤجل
-
-### من THEME-MODE
-- ربط الشاشات بالثيم — مؤجل لجرد المستخدم (مع كل شاشة يعدّلها، نربطها)
-- الوضع الفاتح: التبديل يسجّل فعلاً بـ settings.json، بس ما يبين أي تغيير بصري — كل الشاشات لسه مربوطة بـ constants.dart
-- الراديو/Switch: ألوانهم ثابتة لحد ربط الشاشات (توحيد مقصود مع الباقي)
-- 8 infos في الشاشة الجديدة (withOpacity/groupValue/onChanged/super_parameters) — deprecations أسلوب المشروع
-
-### من النقاط الثمانية (من LIVE.md السابق)
-- 4: تنبيه بطاقة العميل قابل للضغط (ينقل من الجديدة للجاهزة) — لم يبدأ
-- 8: تفعيل الصوت والهزاز — لم يبدأ
-- 0–7: كلها غير مختبَرة على الهاتف
-
-### عام
-- Web Server فشل بآخر محاولة (port 3000 مشغول) — الاختبار يحتاج APK
-- _torchOn و _toggleTorch (~سطر 190–210 بـ scanner_screen.dart) — تنظيف مؤجل
-- scanWindow (mobile_scanner) — لم يُجرَّب
-- sorting_camera_screen.dart — ما فُحص زر فلاش
-- 325 تنبيه شكلي من flutter analyze — لم تُلمس
-- شكل الأزرار السفلية — «غير متناسقات بس جميلات» — قرار المستخدم معلّق
-- APK قيد البناء — يحتاج APK جديد لاختبار نقاط 0–7 + تعديل AndroidManifest (نقطة 7 — واتساب)
+- اختبار على الموبايل (APK): `SOUND-VIBRATION`، `LIST-ANIMATION` (خطوة 5)، نافذة تعديل السعر بآخر الطلبات، `PRICE-LIMIT`، طلب هدية
+- تحذير analyze واحد: `quick_sale_screen.dart:387` (`unnecessary_null_comparison`) خارج الأسطر المعدلة، لم يُفحص
+- `THEME-MODE`: ربط الشاشات بالثيم مؤجل لجرد المستخدم، الوضع الفاتح ينحفظ بلا تغيير بصري
+- نقطة 4: تنبيه بطاقة العميل قابل للضغط (ينقل من الجديدة للجاهزة) لم تبدأ
+- نقاط 0–7: غير مختبرة على الهاتف (تعديل `AndroidManifest` للواتساب يحتاج APK جديد)
+- `_torchOn` و `_toggleTorch` بـ `scanner_screen.dart`: تنظيف مؤجل
+- `scanWindow` لم يُجرَّب، وزر الفلاش بـ `sorting_camera_screen.dart` لم يُفحص
+- شكل الأزرار السفلية: قرار المستخدم معلّق
+- تحديث `README.md` و `Change Log` للجلسة السابقة وهذه الجلسة (لم يُكتبا بعد)
 
 ## ما القادم
-1. انتظار APK → تنزيل وتثبيت → اختبار شامل لنقاط 0–7 (منها تعديل AndroidManifest)
-2. ربط الشاشات بالثيم تدريجياً مع جرد المستخدم (THEME-MODE)
-3. بعد نجاح الاختبار → نقطة 4 (تنبيه قابل للضغط)
-4. ثم نقطة 8 (الصوت والهزاز)
-5. تنظيف _torchOn/_toggleTorch بعد نجاح الفلاش
-6. فحص sorting_camera_screen.dart
+1. بناء APK واختبار `SOUND-VIBRATION` (الصوت، الاهتزاز بمختلف الدرجات، الضغط السريع المتكرر على `tap.mp3`) مع `LIST-ANIMATION` و `PRICE-LIMIT` ونقاط 0–7
+2. نقطة 4 (تنبيه بطاقة العميل القابل للضغط)
+3. تحديث `README.md` و `Change Log`
 
 ## سياق حرج
-- تحذير: THEME-MODE — الأساس مكتمل بس الربط صفر. تبديل «فاتح» يسجّل بالـ settings بس ما يغيّر شي بصرياً لحد أول شاشة مربوطة
-- تحذير: ألوان الراديو/Switch مثبتة يدوياً (kPrimary/kTextSecondary) لحد ربط الشاشات — لا تعيدها تتبع الثيم بدون قرار
-- تحذير: الراديو groupValue/onChanged — API قديم (deprecated في 3.32) لكن يشتغل في 3.47.9؛ ترك بدون تغيير
-- تحذير: flutter analyze نظيف (0 errors) — بس ما تأكد شي على الهاتف
-- تحذير: تعديل AndroidManifest (نقطة 7 — واتساب) يحتاج APK جديد ليأخذ مفعوله
-- تحذير: _showSnack بـ order_management صار 2 ثانية لكل الـ8 استدعاءات
-- تحذير: 3 أماكن تستدعي CustomerOperationsScreen — اثنان يمرّران batchKey (بطاقة جاهز + بحث باركود)، الثالث (بطاقة جديد) بدون
-- نسخ احتياطية: scanner_screen.dart.bak_flash، customer_operations_screen.dart.bak_msg، order_management_screen.dart.bak_strip
-- APK قيد البناء — المستخدم ينتظر إشعار عند الاكتمال
-- ملفات جديدة: lib/theme/app_theme.dart، lib/screens/display_theme_screen.dart
+- تحذير: ألوان الراديو/Switch بشاشة المظهر مثبتة يدوياً لحد ربط الشاشات
+- تحذير: 3 أماكن تستدعي `CustomerOperationsScreen`، اثنان يمرران `batchKey` والثالث بدون
+- نسخ احتياطية بمجلد HOME: `animated_list_item.dart.bak`، `recent_operations_screen.dart.bak_price`، `quick_sale.bak_limit`، `recent_operations.bak_limit`، `customer_operations.bak_limit`، `sound_service.dart.bak_snd`، `sounds_vibration_screen.dart.bak_snd`، `sound_service.dart.bak_tap`، `sounds_vibration_screen.dart.bak_tap`، `sound_service.dart.bak_dbg`، `sound_service.dart.bak_tap2`، `sounds_vibration_screen.dart.bak_tap2`، `sound_service.dart.bak_pool`، `home_screen.dart.bak_tap`، `shared_widgets.dart.bak_tap`، `sound_service.dart.bak_tr`

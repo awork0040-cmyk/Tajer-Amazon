@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
+import '../services/sound_service.dart';
 
 // ═══════════════════════════════════════════════════════════
 // 📌 1. زخرفة البطاقات الموحدة (Neumorphic)
@@ -128,7 +129,10 @@ class AppFloatingButton extends StatelessWidget {
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: () {
+            SoundService.instance.playTap();
+            onTap();
+          },
           child: Container(
             width: buttonSize,
             height: buttonSize,
@@ -280,7 +284,10 @@ Future<bool> showConfirmDialog({
             children: [
               Expanded(
                 child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
+                  onPressed: () {
+                    SoundService.instance.playTap();
+                    Navigator.pop(ctx, false);
+                  },
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -294,7 +301,10 @@ Future<bool> showConfirmDialog({
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
+                  onPressed: () {
+                    SoundService.instance.playTap();
+                    Navigator.pop(ctx, true);
+                  },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: confirmColor ?? kPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -420,7 +430,10 @@ class AppSheetItem extends StatelessWidget {
         title,
         style: TextStyle(color: textColor, fontWeight: fontWeight),
       ),
-      onTap: onTap,
+      onTap: () {
+        SoundService.instance.playTap();
+        onTap();
+      },
     );
   }
 }

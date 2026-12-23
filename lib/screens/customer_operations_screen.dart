@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
@@ -445,6 +446,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
           content: TextField(
             controller: controller,
             keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
             autofocus: true,
             style: const TextStyle(color: kTextPrimary),
             decoration: const InputDecoration(

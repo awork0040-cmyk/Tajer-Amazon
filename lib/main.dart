@@ -1,8 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'theme/app_theme.dart';
 import 'services/data_service.dart';
 import 'services/settings_service.dart';
+import 'services/sound_service.dart';
 import 'screens/home_screen.dart';
 
 void main() {
@@ -20,6 +23,9 @@ class TajerAmazonApp extends StatefulWidget {
 }
 
 class _TajerAmazonAppState extends State<TajerAmazonApp> {
+  int? _downPointer;
+  Offset? _downPos;
+  DateTime? _downTime;
   @override
   void initState() {
     super.initState();
@@ -54,6 +60,55 @@ class _TajerAmazonAppState extends State<TajerAmazonApp> {
     }
   }
 
+  void _handlePointerDown(PointerDownEvent e) {
+    _downPointer = e.pointer;
+    _downPos = e.position;
+    _downTime = DateTime.now();
+  }
+
+  void _handlePointerCancel(PointerCancelEvent e) {
+    if (e.pointer == _downPointer) {
+      _downPointer = null;
+      _downPos = null;
+      _downTime = null;
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent e) {
+    if (e.pointer != _downPointer || _downPos == null || _downTime == null) {
+      return;
+    }
+    final downPos = _downPos!;
+    final downTime = _downTime!;
+    _downPointer = null;
+    _downPos = null;
+    _downTime = null;
+
+    if (!SettingsService.instance.buttonSound) return;
+    if ((e.position - downPos).distance > 18) return;
+    if (DateTime.now().difference(downTime).inMilliseconds > 500) return;
+
+    final result = HitTestResult();
+    GestureBinding.instance.hitTestInView(result, e.position, e.viewId);
+    for (final entry in result.path) {
+      final t = entry.target;
+      if (t is RenderSemanticsAnnotations) {
+        final p = t.properties;
+        final interactive = p.onTap != null ||
+            p.button == true ||
+            p.toggled != null ||
+            p.checked != null;
+        if (interactive && p.enabled != false) {
+          SoundService.instance.playTap();
+          return;
+        }
+      } else if (t is RenderSemanticsGestureHandler && t.onTap != null) {
+        SoundService.instance.playTap();
+        return;
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -65,7 +120,13 @@ class _TajerAmazonAppState extends State<TajerAmazonApp> {
       builder: (context, child) {
         return Directionality(
           textDirection: TextDirection.rtl,
-          child: child!,
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _handlePointerDown,
+            onPointerUp: _handlePointerUp,
+            onPointerCancel: _handlePointerCancel,
+            child: child!,
+          ),
         );
       },
       home: const HomeScreen(),

@@ -19,8 +19,8 @@ class SettingsService extends ChangeNotifier {
   int _frameColorOption = 0;
   bool _buttonSound = true;
   bool _keepScreenOn = false;
-  double _volumeLevel = 0.7;
-  double _vibrationLevel = 0.5;
+  double _volumeLevel = 1.0;
+  double _vibrationLevel = 0.8;
   ThemeMode _themeMode = ThemeMode.system;
 
   bool _initialized = false;
@@ -102,8 +102,8 @@ class SettingsService extends ChangeNotifier {
       _frameColorOption = (json['frameColorOption'] as int?) ?? 0;
       _buttonSound = (json['buttonSound'] as bool?) ?? true;
       _keepScreenOn = (json['keepScreenOn'] as bool?) ?? false;
-      _volumeLevel = (json['volumeLevel'] as num?)?.toDouble() ?? 0.7;
-      _vibrationLevel = (json['vibrationLevel'] as num?)?.toDouble() ?? 0.5;
+      _volumeLevel = (json['volumeLevel'] as num?)?.toDouble() ?? 1.0;
+      _vibrationLevel = (json['vibrationLevel'] as num?)?.toDouble() ?? 0.8;
       _themeMode = ThemeMode.values.firstWhere((m) => m.name == (json['themeMode'] as String?), orElse: () => ThemeMode.system);
 
       notifyListeners();
@@ -199,8 +199,8 @@ class SettingsService extends ChangeNotifier {
     _frameColorOption = 0;
     _buttonSound = true;
     _keepScreenOn = false;
-    _volumeLevel = 0.7;
-    _vibrationLevel = 0.5;
+    _volumeLevel = 1.0;
+    _vibrationLevel = 0.8;
     _save();
     notifyListeners();
   }

@@ -131,7 +131,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     setState(() {
       if (_amount == '0') {
         _amount = digit;
-      } else if (_amount.length < 12) {
+      } else if (_amount.length < 7) {
         _amount = '$_amount$digit';
       }
     });
@@ -140,7 +140,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   void _onTripleZero() {
     setState(() {
       if (_amount == '0') return;
-      if (_amount.length + 3 <= 12) _amount = '${_amount}000';
+      if (_amount.length + 3 <= 7) _amount = '${_amount}000';
     });
   }
 

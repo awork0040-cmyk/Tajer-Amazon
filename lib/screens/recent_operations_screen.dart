@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
 import '../services/data_service.dart';
@@ -127,36 +128,51 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
     final amountController = TextEditingController(text: op.amount.toString());
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('تعديل السعر', style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: TextField(
-          controller: amountController,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: kTextPrimary),
-          decoration: const InputDecoration(labelText: 'السعر الجديد', labelStyle: TextStyle(color: kTextSecondary)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء', style: TextStyle(color: kTextSecondary))),
-          TextButton(
-            onPressed: () {
-              final newAmount = int.tryParse(amountController.text.trim());
-              if (newAmount == null || newAmount < 0) { _showSnack('المبلغ غير صالح', Colors.red); return; }
-              if (newAmount == op.amount) { Navigator.pop(ctx); return; }
-              Navigator.pop(ctx);
-              final updated = DataService.instance.updateOperation(op.id, newAmount: newAmount);
-              if (updated == null) { _showSnack('تعذر تحديث الطلب', Colors.red); return; }
-              _showSnack('تم تحديث السعر برقم تسلسل جديد', Colors.green);
-              StickerPrintHelper.printOperation(context, updated, confirmInDirectMode: false);
-            },
-            child: const Text('حفظ', style: TextStyle(color: kPrimary, fontWeight: FontWeight.bold)),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: kSurfaceColor,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text(
+            'تعديل السعر',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.w500),
           ),
-        ],
+          content: TextField(
+            controller: amountController,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+            autofocus: true,
+            style: const TextStyle(color: kTextPrimary),
+            decoration: const InputDecoration(
+              labelText: 'السعر الجديد',
+              labelStyle: TextStyle(color: kTextSecondary),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء', style: TextStyle(color: kTextSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final newAmount = int.tryParse(amountController.text.replaceAll(',', '').trim());
+                if (newAmount == null || newAmount < 0) { _showSnack('المبلغ غير صالح', Colors.red); return; }
+                if (newAmount == op.amount) { Navigator.pop(ctx); return; }
+                Navigator.pop(ctx);
+                final updated = DataService.instance.updateOperation(op.id, newAmount: newAmount);
+                if (updated == null) { _showSnack('تعذر تحديث الطلب', Colors.red); return; }
+                _showSnack('تم تحديث السعر برقم تسلسل جديد', Colors.green);
+                StickerPrintHelper.printOperation(context, updated, confirmInDirectMode: false);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
+              child: const Text('حفظ', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
       ),
     );
   }
-
   void _confirmDelete(Operation op) {
     showDialog(
       context: context,

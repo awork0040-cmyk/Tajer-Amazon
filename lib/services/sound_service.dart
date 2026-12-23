@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:vibration/vibration.dart';
+import 'settings_service.dart';
 
 class SoundService {
   static final SoundService instance = SoundService._internal();
@@ -10,7 +11,11 @@ class SoundService {
   final AudioPlayer _successPlayer = AudioPlayer();
   final AudioPlayer _errorPlayer = AudioPlayer();
   final AudioPlayer _scanPlayer = AudioPlayer();
-  final AudioPlayer _transitionPlayer = AudioPlayer();
+  final List<AudioPlayer> _tapPlayers =
+      List.generate(3, (_) => AudioPlayer());
+  int _tapIndex = 0;
+  bool _tapInitialized = false;
+  DateTime _lastTap = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool _enabled = true;
   bool _vibrationEnabled = true;
@@ -24,12 +29,33 @@ class SoundService {
     if (!_enabled) return;
     try {
       await player.stop();
-      await player.play(AssetSource(asset));
+      await player.play(AssetSource(asset), volume: SettingsService.instance.volumeLevel.clamp(0.1, 1.0));
     } catch (_) {}
   }
 
   Future<void> playTap() async {
-    // معطّل حالياً
+    if (!SettingsService.instance.buttonSound) return;
+    final now = DateTime.now();
+    if (now.difference(_lastTap).inMilliseconds < 45) return;
+    _lastTap = now;
+    final vol = SettingsService.instance.volumeLevel.clamp(0.1, 1.0);
+    try {
+      if (!_tapInitialized) {
+        _tapInitialized = true;
+        for (final p in _tapPlayers) {
+          if (!kIsWeb) {
+            await p.setPlayerMode(PlayerMode.lowLatency);
+          }
+          await p.setReleaseMode(ReleaseMode.stop);
+        }
+      }
+      final p = _tapPlayers[_tapIndex];
+      _tapIndex = (_tapIndex + 1) % _tapPlayers.length;
+      if (p.state == PlayerState.playing) {
+        await p.stop();
+      }
+      await p.play(AssetSource('audio/tap.mp3'), volume: vol);
+    } catch (_) {}
   }
 
   Future<void> playSuccess() async {
@@ -44,9 +70,9 @@ class SoundService {
     await _play(_scanPlayer, 'audio/scan.mp3');
   }
 
-  Future<void> playTransition() async {
-    await _play(_transitionPlayer, 'audio/transition.mp3');
-  }
+
+  double get _strength =>
+      SettingsService.instance.vibrationLevel.clamp(0.1, 1.0);
 
   Future<void> vibrateLight() async {
     if (!_vibrationEnabled) return;
@@ -57,9 +83,13 @@ class SoundService {
       return;
     }
     try {
-      final hasVibrator = await Vibration.hasVibrator();
-      if (hasVibrator == true) {
-        await Vibration.vibrate(duration: 50);
+      if (await Vibration.hasVibrator() != true) return;
+      if (await Vibration.hasAmplitudeControl() == true) {
+        await Vibration.vibrate(
+            duration: 50,
+            amplitude: (_strength * 255).round().clamp(1, 255));
+      } else {
+        await Vibration.vibrate(duration: 20 + (_strength * 60).round());
       }
     } catch (_) {}
   }
@@ -73,9 +103,12 @@ class SoundService {
       return;
     }
     try {
-      final hasVibrator = await Vibration.hasVibrator();
-      if (hasVibrator == true) {
-        await Vibration.vibrate(duration: 150);
+      if (await Vibration.hasVibrator() != true) return;
+      if (await Vibration.hasAmplitudeControl() == true) {
+        await Vibration.vibrate(
+            duration: 150, amplitude: (_strength * 255).round().clamp(1, 255));
+      } else {
+        await Vibration.vibrate(duration: 50 + (_strength * 250).round());
       }
     } catch (_) {}
   }
@@ -89,9 +122,14 @@ class SoundService {
       return;
     }
     try {
-      final hasVibrator = await Vibration.hasVibrator();
-      if (hasVibrator == true) {
-        await Vibration.vibrate(pattern: [0, 100, 50, 100]);
+      if (await Vibration.hasVibrator() != true) return;
+      if (await Vibration.hasAmplitudeControl() == true) {
+        final a = (_strength * 255).round().clamp(1, 255);
+        await Vibration.vibrate(
+            pattern: [0, 100, 50, 100], intensities: [0, a, 0, a]);
+      } else {
+        final d = 40 + (_strength * 160).round();
+        await Vibration.vibrate(pattern: [0, d, 50, d]);
       }
     } catch (_) {}
   }
@@ -100,6 +138,8 @@ class SoundService {
     _successPlayer.dispose();
     _errorPlayer.dispose();
     _scanPlayer.dispose();
-    _transitionPlayer.dispose();
+    for (final p in _tapPlayers) {
+      p.dispose();
+    }
   }
 }
