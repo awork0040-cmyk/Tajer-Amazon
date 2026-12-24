@@ -271,3 +271,37 @@ extension DeliveryRules on AppDatabase {
     }
   }
 }
+
+extension DeletionRules on AppDatabase {
+  Future<void> deleteOperation(String opId) => _moveToTrash([opId]);
+
+  Future<void> cancelDeliveryOrder(String opId) => _moveToTrash([opId]);
+
+  /// حذف بطاقة: وقت ومعرف حذف واحد لكل طلباتها.
+  Future<void> deleteOperationsAsCard(List<String> opIds) =>
+      _moveToTrash(opIds, asCard: true);
+
+  Future<void> _moveToTrash(List<String> opIds, {bool asCard = false}) {
+    return transaction(() async {
+      final now = DateTime.now();
+      final batchId = 'dcard_${now.microsecondsSinceEpoch}';
+      final customerIds = <String>{};
+      for (final opId in opIds) {
+        final op = await _liveOperation(opId);
+        if (op == null) continue;
+        await (update(operations)..where((o) => o.id.equals(opId))).write(
+          OperationsCompanion(
+            status: const Value(OperationStatus.deleted),
+            previousStatus: Value(op.status),
+            deletedAt: Value(now),
+            deletedBatchId: asCard ? Value(batchId) : const Value.absent(),
+          ),
+        );
+        customerIds.add(op.customerId);
+      }
+      for (final c in customerIds) {
+        await _recalculateStats(c);
+      }
+    });
+  }
+}
