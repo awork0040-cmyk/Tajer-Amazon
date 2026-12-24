@@ -317,6 +317,7 @@ extension RestoreRules on AppDatabase {
                 o.status.equalsValue(OperationStatus.deleted)))
           .getSingleOrNull();
       if (op == null || !await _customerExists(op.customerId)) return false;
+      if (await isRestoreLocked(op)) return false;
       await _restore(op, toNew: true);
       await _recalculateStats(op.customerId);
       return true;
@@ -336,6 +337,9 @@ extension RestoreRules on AppDatabase {
         return false;
       }
       for (final op in list) {
+        if (await isRestoreLocked(op)) return false;
+      }
+      for (final op in list) {
         await _restore(op, toNew: true);
       }
       for (final c in list.map((o) => o.customerId).toSet()) {
@@ -345,6 +349,32 @@ extension RestoreRules on AppDatabase {
     });
   }
 
+  /// مقفول: كان بـ«جديد» أو «جاهز»، وبطاقته راحت كلها للسائق بعد حذفه.
+  Future<bool> isRestoreLocked(OperationRow op) async {
+    final stage = op.previousStatus;
+    final deletedAt = op.deletedAt;
+    if (deletedAt == null ||
+        (stage != OperationStatus.unconfirmed &&
+            stage != OperationStatus.confirmed)) {
+      return false;
+    }
+    final key = _keyOfStage(op, stage!);
+    if (key == null) return false;
+    final mates = await (select(operations)
+          ..where((o) => o.customerId.equals(op.customerId)))
+        .get();
+    var sent = false;
+    for (final o in mates) {
+      if (o.id == op.id || _keyOfStage(o, stage) != key) continue;
+      if (o.status == OperationStatus.unconfirmed ||
+          o.status == OperationStatus.confirmed) {
+        return false;
+      }
+      final at = o.outForDeliveryAt;
+      if (at != null && at.isAfter(deletedAt)) sent = true;
+    }
+    return sent;
+  }
   Future<bool> _customerExists(String id) async {
     final c = await (select(customers)
           ..where((c) => c.id.equals(id) & c.isDeleted.equals(false)))
