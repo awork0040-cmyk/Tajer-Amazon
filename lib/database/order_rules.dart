@@ -351,6 +351,10 @@ extension RestoreRules on AppDatabase {
 
   /// مقفول: كان بـ«جديد» أو «جاهز»، وبطاقته راحت كلها للسائق بعد حذفه.
   Future<bool> isRestoreLocked(OperationRow op) async {
+    final kept = await (select(appSettings)
+          ..where((s) => s.name.equals('locked_${op.id}')))
+        .getSingleOrNull();
+    if (kept != null) return true;
     final stage = op.previousStatus;
     final deletedAt = op.deletedAt;
     if (deletedAt == null ||
@@ -445,6 +449,7 @@ extension PurgeRules on AppDatabase {
   /// يحذف من المحذوفات فقط، وينظف تواريخ البطاقات الفارغة.
   Future<void> _purge(Expression<bool> target) {
     return transaction(() async {
+      await _rememberLocks();
       final count = await (delete(operations)
             ..where((o) =>
                 target & o.status.equalsValue(OperationStatus.deleted)))
@@ -453,6 +458,18 @@ extension PurgeRules on AppDatabase {
     });
   }
 
+  /// قبل المسح النهائي: نسجل المقفول حتى لا ينفتح إذا انمسح دليله.
+  Future<void> _rememberLocks() async {
+    final trash = await (select(operations)
+          ..where((o) => o.status.equalsValue(OperationStatus.deleted)))
+        .get();
+    for (final o in trash) {
+      if (await isRestoreLocked(o)) {
+        await into(appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(name: 'locked_${o.id}', value: '1'));
+      }
+    }
+  }
   Future<void> _pruneCardGroups() async {
     final used = <String>{};
     for (final o in await select(operations).get()) {
