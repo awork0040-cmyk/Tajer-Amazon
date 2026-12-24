@@ -585,6 +585,10 @@ extension CustomerRules on AppDatabase {
           AppSettingsCompanion.insert(
               name: _removedKey(id), value: ids.join(',')));
       await _moveToTrash(ids, group: false);
+      await into(appSettings).insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+              name: 'customerDeletedAt_$id',
+              value: DateTime.now().toIso8601String()));
       // مثل القديم: أرقام العميل المحذوف تبقى مثل ما كانت
       await update(customers).replace(before.copyWith(isDeleted: true));
     });
@@ -975,5 +979,62 @@ extension GroupRules on AppDatabase {
         ),
       );
     }
+  }
+}
+
+extension AutoPurgeRules on AppDatabase {
+  /// الطلبات والبطاقات بعد 5 أيام، والعميل المحذوف بعد 30 يوم.
+  /// الشرطين سوا: المدة بالتاريخ، ونفس العدد من أيام فتح التطبيق.
+  Future<void> autoPurge(DateTime now) {
+    return transaction(() async {
+      final gone = await (select(customers)
+            ..where((c) => c.isDeleted.equals(true)))
+          .get();
+      final held = <String>{};
+      for (final c in gone) {
+        final at = await (select(appSettings)
+              ..where((s) => s.name.equals('customerDeletedAt_${c.id}')))
+            .getSingleOrNull();
+        final saved = await (select(appSettings)
+              ..where((s) => s.name.equals(_removedKey(c.id))))
+            .getSingleOrNull();
+        if (at != null &&
+            await _isDue(
+                'days_c_${c.id}', DateTime.parse(at.value), now, 30)) {
+          await permanentlyDeleteCustomer(c.id);
+        } else {
+          held.addAll(saved?.value.split(',') ?? const <String>[]);
+        }
+      }
+      final trash = await (select(operations)
+            ..where((o) => o.status.equalsValue(OperationStatus.deleted)))
+          .get();
+      final old = <String>[];
+      for (final o in trash) {
+        if (held.contains(o.id) || o.deletedAt == null) continue;
+        if (await _isDue('days_${o.id}', o.deletedAt!, now, 5)) old.add(o.id);
+      }
+      if (old.isNotEmpty) await _purge(operations.id.isIn(old));
+    });
+  }
+
+  /// يعد أيام الفتح المختلفة بعد يوم الحذف، ويبدي من جديد إذا تغير وقت الحذف.
+  Future<bool> _isDue(String key, DateTime from, DateTime now, int days) async {
+    final row = await (select(appSettings)..where((s) => s.name.equals(key)))
+        .getSingleOrNull();
+    final stamp = from.toUtc().toIso8601String();
+    final parts = row?.value.split(',') ?? const ['', '0', ''];
+    final same = parts[0] == stamp;
+    var count = same ? int.parse(parts[1]) : 0;
+    final last =
+        same ? parts[2] : from.toLocal().toIso8601String().substring(0, 10);
+    final today = now.toLocal().toIso8601String().substring(0, 10);
+    if (today != last) {
+      count++;
+      await into(appSettings).insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+              name: key, value: '$stamp,$count,$today'));
+    }
+    return count >= days && !now.isBefore(from.add(Duration(days: days)));
   }
 }
