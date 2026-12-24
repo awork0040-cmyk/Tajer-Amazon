@@ -229,13 +229,15 @@ extension DeliveryRules on AppDatabase {
     return transaction(() async {
       final now = DateTime.now();
       final customerIds = <String>{};
+      final newKeys = <(String, String?), String>{};
       for (final opId in opIds) {
         final op = await _liveOperation(opId);
         if (op == null) continue;
         customerIds.add(op.customerId);
         if (op.status == stage) continue;
-        final key = await _findOpenKey(op.customerId, stage) ??
-            await _createKey(op.customerId, stage, now);
+        final card = (op.customerId,
+            stage == OperationStatus.delivered ? op.deliveryGroupKey : null);
+        final key = newKeys[card] ??= await _createKey(op.customerId, stage, now);
         final change = stage == OperationStatus.outForDelivery
             ? OperationsCompanion(
                 status: Value(stage),
