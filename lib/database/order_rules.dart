@@ -395,3 +395,37 @@ extension RestoreRules on AppDatabase {
     return at ?? o.createdAt;
   }
 }
+
+extension PurgeRules on AppDatabase {
+  Future<void> permanentlyDeleteOperation(String opId) =>
+      _purge(operations.id.equals(opId));
+
+  Future<void> permanentlyDeleteBatch(String batchId) =>
+      _purge(operations.deletedBatchId.equals(batchId));
+
+  /// يحذف من المحذوفات فقط، وينظف تواريخ البطاقات الفارغة.
+  Future<void> _purge(Expression<bool> target) {
+    return transaction(() async {
+      final count = await (delete(operations)
+            ..where((o) =>
+                target & o.status.equalsValue(OperationStatus.deleted)))
+          .go();
+      if (count > 0) await _pruneCardGroups();
+    });
+  }
+
+  Future<void> _pruneCardGroups() async {
+    final used = <String>{};
+    for (final o in await select(operations).get()) {
+      for (final k in [
+        o.newGroupKey,
+        o.readyGroupKey,
+        o.deliveryGroupKey,
+        o.deliveredGroupKey,
+      ]) {
+        if (k != null) used.add(k);
+      }
+    }
+    await (delete(cardGroups)..where((g) => g.groupKey.isNotIn(used))).go();
+  }
+}
