@@ -106,3 +106,115 @@ extension OrderRules on AppDatabase {
     );
   }
 }
+
+extension ConfirmRules on AppDatabase {
+  Future<void> confirmOperation(String opId) {
+    return transaction(() async {
+      final op = await _liveOperation(opId);
+      if (op == null) return;
+      await _toConfirmed(op, DateTime.now());
+      await _recalculateStats(op.customerId);
+    });
+  }
+
+  Future<void> confirmAllUnconfirmedForCustomer(String customerId) {
+    return transaction(() async {
+      final now = DateTime.now();
+      final list = await (select(operations)
+            ..where((o) =>
+                o.customerId.equals(customerId) &
+                o.status.equalsValue(OperationStatus.unconfirmed))
+            ..orderBy([(o) => OrderingTerm.asc(o.orderIndex)]))
+          .get();
+      if (list.isEmpty) return;
+      for (final op in list) {
+        await _toConfirmed(op, now);
+      }
+      await _recalculateStats(customerId);
+    });
+  }
+
+  Future<void> unconfirmOperation(String opId) {
+    return transaction(() async {
+      final op = await _liveOperation(opId);
+      if (op == null) return;
+      if (op.status != OperationStatus.unconfirmed) {
+        var key = await _findOpenKey(op.customerId, OperationStatus.unconfirmed);
+        final own = op.newGroupKey;
+        if (key == null && own != null && await _groupStart(own) != null) {
+          key = own;
+        }
+        key ??= await _createKey(
+            op.customerId, OperationStatus.unconfirmed, op.createdAt);
+        await (update(operations)..where((o) => o.id.equals(opId))).write(
+          OperationsCompanion(
+            status: const Value(OperationStatus.unconfirmed),
+            newGroupKey: Value(key),
+          ),
+        );
+      }
+      await _recalculateStats(op.customerId);
+    });
+  }
+
+  Future<OperationRow?> _liveOperation(String opId) async {
+    final op = await (select(operations)..where((o) => o.id.equals(opId)))
+        .getSingleOrNull();
+    return op?.status == OperationStatus.deleted ? null : op;
+  }
+
+  Future<void> _toConfirmed(OperationRow op, DateTime now) async {
+    if (op.status == OperationStatus.confirmed) return;
+    final key =
+        await _findOpenKey(op.customerId, OperationStatus.confirmed) ??
+            await _createKey(op.customerId, OperationStatus.confirmed, now);
+    await (update(operations)..where((o) => o.id.equals(op.id))).write(
+      OperationsCompanion(
+        status: const Value(OperationStatus.confirmed),
+        confirmedAt: Value(now),
+        readyGroupKey: Value(key),
+      ),
+    );
+  }
+
+  Future<DateTime?> _groupStart(String key) async {
+    final group = await (select(cardGroups)
+          ..where((g) => g.groupKey.equals(key)))
+        .getSingleOrNull();
+    return group?.startedAt;
+  }
+
+  Future<String?> _findOpenKey(
+      String customerId, OperationStatus stage) async {
+    final list = await (select(operations)
+          ..where((o) =>
+              o.customerId.equals(customerId) & o.status.equalsValue(stage))
+          ..orderBy([(o) => OrderingTerm.asc(o.orderIndex)]))
+        .get();
+    String? bestKey;
+    DateTime? bestStart;
+    for (final o in list) {
+      final k = stage == OperationStatus.confirmed
+          ? o.readyGroupKey
+          : o.newGroupKey;
+      if (k == null) continue;
+      final s = await _groupStart(k);
+      if (s == null) continue;
+      if (bestStart == null || s.isBefore(bestStart)) {
+        bestKey = k;
+        bestStart = s;
+      }
+    }
+    return bestKey;
+  }
+
+  Future<String> _createKey(
+      String customerId, OperationStatus stage, DateTime start) async {
+    final n = await _nextCounter('batchCounter', 0);
+    final key =
+        '${customerId}_${stage.name}_${n}_${start.microsecondsSinceEpoch}';
+    await into(cardGroups)
+        .insert(CardGroupsCompanion.insert(groupKey: key, startedAt: start));
+    return key;
+  }
+}
