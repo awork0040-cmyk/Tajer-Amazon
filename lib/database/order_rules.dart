@@ -317,7 +317,7 @@ extension RestoreRules on AppDatabase {
                 o.status.equalsValue(OperationStatus.deleted)))
           .getSingleOrNull();
       if (op == null || !await _customerExists(op.customerId)) return false;
-      await _restore(op);
+      await _restore(op, toNew: true);
       await _recalculateStats(op.customerId);
       return true;
     });
@@ -336,7 +336,7 @@ extension RestoreRules on AppDatabase {
         return false;
       }
       for (final op in list) {
-        await _restore(op);
+        await _restore(op, toNew: true);
       }
       for (final c in list.map((o) => o.customerId).toSet()) {
         await _recalculateStats(c);
@@ -353,9 +353,16 @@ extension RestoreRules on AppDatabase {
   }
 
   /// يرجع الطلب لحالته السابقة وبطاقته الأصلية.
-  Future<void> _restore(OperationRow op) async {
-    final stage = op.previousStatus ?? OperationStatus.unconfirmed;
+  Future<void> _restore(OperationRow op, {bool toNew = false}) async {
+    final previous = op.previousStatus ?? OperationStatus.unconfirmed;
+    final stage = toNew && previous == OperationStatus.confirmed
+        ? OperationStatus.unconfirmed
+        : previous;
     var key = _keyOfStage(op, stage);
+    if (toNew && stage == OperationStatus.unconfirmed) {
+      final own = previous == stage ? key : null;
+      key = await _findOpenKey(op.customerId, stage) ?? own;
+    }
     if (stage != OperationStatus.deleted) {
       final start = _startFor(op, stage);
       if (key == null) {
