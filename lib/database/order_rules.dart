@@ -283,11 +283,13 @@ extension DeletionRules on AppDatabase {
   Future<void> deleteOperationsAsCard(List<String> opIds) =>
       _moveToTrash(opIds, asCard: true);
 
-  Future<void> _moveToTrash(List<String> opIds, {bool asCard = false}) {
+  Future<void> _moveToTrash(List<String> opIds,
+      {bool asCard = false, bool group = true}) {
     return transaction(() async {
       final now = DateTime.now();
       final batchId = 'dcard_${now.microsecondsSinceEpoch}';
       final customerIds = <String>{};
+      final moved = <OperationRow>[];
       for (final opId in opIds) {
         final op = await _liveOperation(opId);
         if (op == null) continue;
@@ -300,7 +302,9 @@ extension DeletionRules on AppDatabase {
           ),
         );
         customerIds.add(op.customerId);
+        moved.add(op);
       }
+      if (group) await _groupEmptiedCards(moved, now);
       for (final c in customerIds) {
         await _recalculateStats(c);
       }
@@ -324,7 +328,7 @@ extension RestoreRules on AppDatabase {
     });
   }
 
-  /// استرجاع بطاقة محذوفة: كل طلباتها سوة أو ولا شي.
+  /// استرجاع بطاقة محذوفة: المقفول يبقى بالسلة، والباقي يرجع سوة.
   Future<bool> restoreCardBatch(String batchId) {
     return transaction(() async {
       final list = await (select(operations)
@@ -336,10 +340,13 @@ extension RestoreRules on AppDatabase {
       if (list.isEmpty || !await _customerExists(list.first.customerId)) {
         return false;
       }
+      await _rememberLocks();
+      final open = <OperationRow>[];
       for (final op in list) {
-        if (await isRestoreLocked(op)) return false;
+        if (!await isRestoreLocked(op)) open.add(op);
       }
-      for (final op in list) {
+      if (open.isEmpty) return false;
+      for (final op in open) {
         await _restore(op, toNew: true);
       }
       for (final c in list.map((o) => o.customerId).toSet()) {
@@ -577,7 +584,7 @@ extension CustomerRules on AppDatabase {
       await into(appSettings).insertOnConflictUpdate(
           AppSettingsCompanion.insert(
               name: _removedKey(id), value: ids.join(',')));
-      await _moveToTrash(ids);
+      await _moveToTrash(ids, group: false);
       // مثل القديم: أرقام العميل المحذوف تبقى مثل ما كانت
       await update(customers).replace(before.copyWith(isDeleted: true));
     });
@@ -937,4 +944,36 @@ extension DistributionRules on AppDatabase {
           isPinned: Value(false),
         ),
       );
+}
+
+extension GroupRules on AppDatabase {
+  /// بطاقة فرغت بالحذف: محذوفاتها تصير بطاقة وحدة، ومدتها من آخر حذف.
+  Future<void> _groupEmptiedCards(
+      List<OperationRow> moved, DateTime now) async {
+    final done = <String>{};
+    for (final op in moved) {
+      final stage = op.status;
+      final key = _keyOfStage(op, stage);
+      if (key == null || !done.add(key)) continue;
+      final mine = await (select(operations)
+            ..where((o) => o.customerId.equals(op.customerId)))
+          .get();
+      final card = mine.where((o) => _keyOfStage(o, stage) == key).toList();
+      if (card.any((o) => o.status == stage)) continue;
+      // قبل تغيير وقت الحذف، حتى لا ينفتح المقفول
+      await _rememberLocks();
+      final ids = card
+          .where((o) =>
+              o.status == OperationStatus.deleted && o.previousStatus == stage)
+          .map((o) => o.id)
+          .toList();
+      await (update(operations)..where((o) => o.id.isIn(ids))).write(
+        OperationsCompanion(
+          deletedAt: Value(now),
+          deletedBatchId:
+              Value('gcard_${now.microsecondsSinceEpoch}_${done.length}'),
+        ),
+      );
+    }
+  }
 }
