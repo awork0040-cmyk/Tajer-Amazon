@@ -552,6 +552,7 @@ extension CustomerRules on AppDatabase {
       }
       await _forgetRemoved(id);
       await _recalculateStats(id);
+      await _reseatRestored(id);
       return true;
     });
   }
@@ -582,5 +583,157 @@ extension CustomerRules on AppDatabase {
           ..limit(1))
         .getSingleOrNull();
     return (last?.orderIndex ?? 0) + 1;
+  }
+}
+
+final _displaced = Expando<List<String>>();
+final _shelfNotice = Expando<String>();
+
+extension ShelfRules on AppDatabase {
+  Future<List<CustomerRow>> _activeCustomers() => (select(customers)
+        ..where((c) => c.isDeleted.equals(false))
+        ..orderBy([(c) => OrderingTerm.asc(c.orderIndex)]))
+      .get();
+
+  Future<void> _setShelves(String id, List<int> shelves, int? batch) =>
+      (update(customers)..where((c) => c.id.equals(id))).write(
+        CustomersCompanion(
+          shelfNumbers: Value(shelves),
+          assignedBatch: Value(shelves.isEmpty ? null : batch),
+        ),
+      );
+
+  Future<CustomerRow?> getCustomerAtShelf(int batchId, int shelf) async {
+    for (final c in await _activeCustomers()) {
+      if (c.assignedBatch == batchId && c.shelfNumbers.contains(shelf)) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  Future<Map<int, String>> getOccupiedShelves(int batchId) async {
+    final map = <int, String>{};
+    for (final c in await _activeCustomers()) {
+      if (c.assignedBatch != batchId) continue;
+      for (final s in c.shelfNumbers) {
+        map[s] = c.primaryName;
+      }
+    }
+    return map;
+  }
+
+  /// يرجع أسماء اللي انزاحوا من هذا الرف.
+  Future<List<String>> assignShelf(
+      String customerId, int batchId, int shelf) async {
+    final names = <String>[];
+    final ids = <String>[];
+    await transaction(() async {
+      final all = await _activeCustomers();
+      for (final c in all) {
+        if (c.id == customerId) continue;
+        if (c.assignedBatch != batchId || !c.shelfNumbers.contains(shelf)) {
+          continue;
+        }
+        names.add(c.primaryName);
+        ids.add(c.id);
+        await _setShelves(c.id,
+            c.shelfNumbers.where((x) => x != shelf).toList(), batchId);
+      }
+      for (final c in all.where((c) => c.id == customerId)) {
+        final next = [...c.shelfNumbers];
+        if (!next.contains(shelf)) next.add(shelf);
+        await _setShelves(c.id, next..sort(), batchId);
+      }
+    });
+    (_displaced[this] ??= []).addAll(ids);
+    return names;
+  }
+
+  List<String> takeDisplacedCustomerIds() {
+    final ids = (_displaced[this] ?? []).toSet().toList();
+    _displaced[this] = null;
+    return ids;
+  }
+
+  Future<void> removeShelf(String customerId, int shelf) {
+    return transaction(() async {
+      final c = await _customer(customerId, deleted: false);
+      if (c == null) return;
+      await _setShelves(c.id,
+          c.shelfNumbers.where((s) => s != shelf).toList(), c.assignedBatch);
+    });
+  }
+
+  Future<int?> getFirstFreeShelf(int batchId) async {
+    final batch = await (select(sortBatches)
+          ..where((b) => b.id.equals(batchId)))
+        .getSingleOrNull();
+    if (batch == null) return null;
+    final occupied = await getOccupiedShelves(batchId);
+    for (var s = 1; s <= batch.shelvesCount; s++) {
+      if (!occupied.containsKey(s)) return s;
+    }
+    return null;
+  }
+
+  /// أول رف فارغ بنفس الوجبة ثم غيرها. لا يعمل شي إذا عنده رف.
+  Future<String?> reseatCustomer(String customerId,
+      {required int preferredBatchId}) {
+    return transaction(() async {
+      final c = await _customer(customerId, deleted: false);
+      if (c == null || c.shelfNumbers.isNotEmpty) return null;
+      final batches = await (select(sortBatches)
+            ..orderBy([(b) => OrderingTerm.asc(b.id)]))
+          .get();
+      final order = <int>[
+        preferredBatchId,
+        ...batches.map((b) => b.id).where((id) => id != preferredBatchId),
+      ];
+      for (final bId in order) {
+        final shelf = await getFirstFreeShelf(bId);
+        if (shelf == null) continue;
+        await _setShelves(c.id, [shelf], bId);
+        if (bId == preferredBatchId) return '${c.primaryName} ← رف $shelf';
+        final name = batches.firstWhere((b) => b.id == bId).name;
+        return '${c.primaryName} ← $name رف $shelf';
+      }
+      return '${c.primaryName} (بلا رف)';
+    });
+  }
+
+  Future<void> pinCustomer(String id) => _setPinned(id, true);
+
+  Future<void> unpinCustomer(String id) => _setPinned(id, false);
+
+  Future<void> _setPinned(String id, bool value) => (update(customers)
+        ..where((c) => c.id.equals(id) & c.isDeleted.equals(false)))
+      .write(CustomersCompanion(isPinned: Value(value)));
+
+  /// بعد استرجاع عميل: الرف اللي انأخذ ينشال، وإذا ما بقى إله رف يأخذ فارغ.
+  Future<void> _reseatRestored(String id) async {
+    _shelfNotice[this] = null;
+    final c = await _customer(id, deleted: false);
+    final batch = c?.assignedBatch;
+    if (c == null || batch == null) return;
+    final taken = <int>{};
+    for (final other in await _activeCustomers()) {
+      if (other.id != id && other.assignedBatch == batch) {
+        taken.addAll(other.shelfNumbers);
+      }
+    }
+    final free = c.shelfNumbers.where((s) => !taken.contains(s)).toList();
+    if (free.length == c.shelfNumbers.length) return;
+    await _setShelves(id, free, batch);
+    if (free.isEmpty) {
+      _shelfNotice[this] = await reseatCustomer(id, preferredBatchId: batch);
+    }
+  }
+
+  /// تنبيه الرف الجديد بعد الاسترجاع (للشاشة).
+  String? takeShelfNotice() {
+    final note = _shelfNotice[this];
+    _shelfNotice[this] = null;
+    return note;
   }
 }
