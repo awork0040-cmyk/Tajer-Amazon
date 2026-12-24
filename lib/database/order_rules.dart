@@ -810,3 +810,75 @@ extension BatchRules on AppDatabase {
     return visible;
   }
 }
+
+extension DistributionRules on AppDatabase {
+  /// أول رف فارغ لكل عميل غير مثبت، بلا رف، وعنده طلبات.
+  Future<void> autoAssignUnassigned() {
+    return transaction(() async {
+      final batches = await getBatches();
+      for (final c in await _activeCustomers()) {
+        if (c.shelfNumbers.isNotEmpty || c.isPinned) continue;
+        if (await getVisibleOpsCount(c.id) == 0) continue;
+        for (final batch in batches) {
+          final shelf = await getFirstFreeShelf(batch.id);
+          if (shelf == null) continue;
+          await _setShelves(c.id, [shelf], batch.id);
+          break;
+        }
+      }
+    });
+  }
+
+  /// كل رف ينزل لمكان فارغ أصغر، وعدد رفوف العميل ما يتغير.
+  Future<void> fillGaps() {
+    return transaction(() async {
+      for (final c in await _activeCustomers()) {
+        final batch = c.assignedBatch;
+        if (c.isPinned || c.shelfNumbers.isEmpty || batch == null) continue;
+        final occupied = (await getOccupiedShelves(batch)).keys.toSet();
+        final next = <int>[];
+        var moved = false;
+        for (final shelf in [...c.shelfNumbers]..sort()) {
+          var target = shelf;
+          for (var s = 1; s < shelf; s++) {
+            if (occupied.add(s)) {
+              target = s;
+              moved = true;
+              break;
+            }
+          }
+          next.add(target);
+        }
+        if (moved) await _setShelves(c.id, next..sort(), batch);
+      }
+      await autoAssignUnassigned();
+    });
+  }
+
+  Future<void> reorderFullNonPinned() {
+    return transaction(() async {
+      await (update(customers)
+            ..where((c) =>
+                c.isDeleted.equals(false) & c.isPinned.equals(false)))
+          .write(const CustomersCompanion(
+              shelfNumbers: Value([]), assignedBatch: Value(null)));
+      await autoAssignUnassigned();
+    });
+  }
+
+  Future<void> reorderFullAll() {
+    return transaction(() async {
+      await resetDistribution();
+      await autoAssignUnassigned();
+    });
+  }
+
+  Future<void> resetDistribution() =>
+      (update(customers)..where((c) => c.isDeleted.equals(false))).write(
+        const CustomersCompanion(
+          shelfNumbers: Value([]),
+          assignedBatch: Value(null),
+          isPinned: Value(false),
+        ),
+      );
+}
