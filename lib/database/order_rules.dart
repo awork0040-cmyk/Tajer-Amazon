@@ -305,3 +305,93 @@ extension DeletionRules on AppDatabase {
     });
   }
 }
+
+extension RestoreRules on AppDatabase {
+  Future<bool> restoreOperation(String opId) {
+    return transaction(() async {
+      final op = await (select(operations)
+            ..where((o) =>
+                o.id.equals(opId) &
+                o.status.equalsValue(OperationStatus.deleted)))
+          .getSingleOrNull();
+      if (op == null || !await _customerExists(op.customerId)) return false;
+      await _restore(op);
+      await _recalculateStats(op.customerId);
+      return true;
+    });
+  }
+
+  /// استرجاع بطاقة محذوفة: كل طلباتها سوة أو ولا شي.
+  Future<bool> restoreCardBatch(String batchId) {
+    return transaction(() async {
+      final list = await (select(operations)
+            ..where((o) =>
+                o.deletedBatchId.equals(batchId) &
+                o.status.equalsValue(OperationStatus.deleted))
+            ..orderBy([(o) => OrderingTerm.asc(o.orderIndex)]))
+          .get();
+      if (list.isEmpty || !await _customerExists(list.first.customerId)) {
+        return false;
+      }
+      for (final op in list) {
+        await _restore(op);
+      }
+      for (final c in list.map((o) => o.customerId).toSet()) {
+        await _recalculateStats(c);
+      }
+      return true;
+    });
+  }
+
+  Future<bool> _customerExists(String id) async {
+    final c = await (select(customers)
+          ..where((c) => c.id.equals(id) & c.isDeleted.equals(false)))
+        .getSingleOrNull();
+    return c != null;
+  }
+
+  /// يرجع الطلب لحالته السابقة وبطاقته الأصلية.
+  Future<void> _restore(OperationRow op) async {
+    final stage = op.previousStatus ?? OperationStatus.unconfirmed;
+    var key = _keyOfStage(op, stage);
+    if (stage != OperationStatus.deleted) {
+      final start = _startFor(op, stage);
+      if (key == null) {
+        key = await _findOpenKey(op.customerId, stage) ??
+            await _createKey(op.customerId, stage, start);
+      } else if (await _groupStart(key) == null) {
+        await into(cardGroups).insert(
+            CardGroupsCompanion.insert(groupKey: key, startedAt: start));
+      }
+    }
+    final last = await (select(operations)
+          ..orderBy([(o) => OrderingTerm.desc(o.orderIndex)])
+          ..limit(1))
+        .getSingle();
+    Value<String?> keyFor(OperationStatus s) =>
+        stage == s ? Value(key) : const Value.absent();
+    await (update(operations)..where((o) => o.id.equals(op.id))).write(
+      OperationsCompanion(
+        status: Value(stage),
+        previousStatus: const Value(null),
+        deletedAt: const Value(null),
+        deletedBatchId: const Value(null),
+        orderIndex: Value(last.orderIndex + 1),
+        newGroupKey: keyFor(OperationStatus.unconfirmed),
+        readyGroupKey: keyFor(OperationStatus.confirmed),
+        deliveryGroupKey: keyFor(OperationStatus.outForDelivery),
+        deliveredGroupKey: keyFor(OperationStatus.delivered),
+      ),
+    );
+  }
+
+  DateTime _startFor(OperationRow o, OperationStatus stage) {
+    final at = switch (stage) {
+      OperationStatus.confirmed => o.confirmedAt,
+      OperationStatus.outForDelivery => o.outForDeliveryAt,
+      OperationStatus.delivered => o.deliveredAt,
+      _ => null,
+    };
+    return at ?? o.createdAt;
+  }
+}
