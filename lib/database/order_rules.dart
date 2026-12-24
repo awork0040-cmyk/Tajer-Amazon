@@ -737,3 +737,76 @@ extension ShelfRules on AppDatabase {
     return note;
   }
 }
+
+extension BatchRules on AppDatabase {
+  Future<List<SortBatchRow>> getBatches() => (select(sortBatches)
+        ..orderBy([(b) => OrderingTerm.asc(b.id)]))
+      .get();
+
+  Future<SortBatchRow?> addBatch({String? name}) {
+    return transaction(() async {
+      final list = await getBatches();
+      if (list.length >= 5) return null;
+      final id = list.isEmpty ? 0 : list.last.id + 1;
+      return into(sortBatches).insertReturning(SortBatchesCompanion(
+        id: Value(id),
+        name: Value(name ?? 'الوجبة ${id + 1}'),
+        shelvesCount: Value(await getShelvesPerBatch()),
+        createdAt: Value(DateTime.now()),
+      ));
+    });
+  }
+
+  Future<String?> _setting(String name) async {
+    final row = await (select(appSettings)..where((s) => s.name.equals(name)))
+        .getSingleOrNull();
+    return row?.value;
+  }
+
+  Future<void> _saveSetting(String name, String value) =>
+      into(appSettings).insertOnConflictUpdate(
+          AppSettingsCompanion.insert(name: name, value: value));
+
+  Future<int> getShelvesPerBatch() async =>
+      int.parse(await _setting('shelvesPerBatch') ?? '50');
+
+  Future<void> setShelvesPerBatch(int count) async {
+    if (count >= 1) await _saveSetting('shelvesPerBatch', '$count');
+  }
+
+  /// القيم: alphabetical أو mostOperations.
+  Future<String> getSortMethod() async =>
+      await _setting('sortMethod') ?? 'alphabetical';
+
+  Future<void> setSortMethod(String method) =>
+      _saveSetting('sortMethod', method);
+
+  Future<int> getVisibleOpsCount(String customerId) async {
+    final list = await (select(operations)
+          ..where((o) =>
+              o.customerId.equals(customerId) &
+              (o.status.equalsValue(OperationStatus.unconfirmed) |
+                  o.status.equalsValue(OperationStatus.confirmed))))
+        .get();
+    return list.length;
+  }
+
+  /// المثبتين أول، ثم حسب رقم الرف، ثم اللي بلا رف.
+  Future<List<CustomerRow>> getSortingCustomers() async {
+    final visible = <CustomerRow>[];
+    for (final c in await _activeCustomers()) {
+      if (await getVisibleOpsCount(c.id) > 0) visible.add(c);
+    }
+    visible.sort((a, b) {
+      if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+      final aHas = a.shelfNumbers.isNotEmpty;
+      final bHas = b.shelfNumbers.isNotEmpty;
+      if (aHas != bHas) return aHas ? -1 : 1;
+      final byShelf = aHas
+          ? a.shelfNumbers.first.compareTo(b.shelfNumbers.first)
+          : 0;
+      return byShelf != 0 ? byShelf : a.orderIndex.compareTo(b.orderIndex);
+    });
+    return visible;
+  }
+}
