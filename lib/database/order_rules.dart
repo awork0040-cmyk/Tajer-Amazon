@@ -475,3 +475,112 @@ extension PriceRules on AppDatabase {
     return row != null;
   }
 }
+
+extension CustomerRules on AppDatabase {
+  Future<void> addCustomer(CustomersCompanion c) {
+    return transaction(() async {
+      await into(customers).insert(c.copyWith(
+        orderIndex: Value(await _nextCustomerOrder()),
+        lastUsedAt: Value(DateTime.now()),
+      ));
+    });
+  }
+
+  Future<void> updateCustomer(CustomerRow c) {
+    return transaction(() async {
+      final old = await _customer(c.id, deleted: false);
+      if (old == null) return;
+      await update(customers).replace(c.copyWith(
+        isDeleted: false,
+        orderIndex: old.orderIndex,
+        lastUsedAt: Value(DateTime.now()),
+      ));
+    });
+  }
+
+  Future<void> toggleVip(String id) {
+    return transaction(() async {
+      final c = await _customer(id, deleted: false);
+      if (c == null) return;
+      await (update(customers)..where((x) => x.id.equals(id)))
+          .write(CustomersCompanion(isVip: Value(!c.isVip)));
+    });
+  }
+
+  /// حذف العميل ويه طلباته الحية، ونتذكر أي طلبات راحت وياه.
+  Future<void> deleteCustomer(String id) {
+    return transaction(() async {
+      final before = await _customer(id, deleted: false);
+      if (before == null) return;
+      final live = await (select(operations)
+            ..where((o) =>
+                o.customerId.equals(id) &
+                o.status.equalsValue(OperationStatus.deleted).not()))
+          .get();
+      final ids = live.map((o) => o.id).toList();
+      await into(appSettings).insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+              name: _removedKey(id), value: ids.join(',')));
+      await _moveToTrash(ids);
+      // مثل القديم: أرقام العميل المحذوف تبقى مثل ما كانت
+      await update(customers).replace(before.copyWith(isDeleted: true));
+    });
+  }
+
+  /// يرجع العميل ويه الطلبات اللي انحذفت ويه حذفه فقط.
+  Future<bool> restoreCustomer(String id) {
+    return transaction(() async {
+      if (await _customer(id, deleted: true) == null) return false;
+      await (update(customers)..where((c) => c.id.equals(id))).write(
+        CustomersCompanion(
+          isDeleted: const Value(false),
+          orderIndex: Value(await _nextCustomerOrder()),
+        ),
+      );
+      final saved = await (select(appSettings)
+            ..where((s) => s.name.equals(_removedKey(id))))
+          .getSingleOrNull();
+      final ids = saved?.value.split(',') ?? const <String>[];
+      final list = await (select(operations)
+            ..where((o) =>
+                o.id.isIn(ids) &
+                o.status.equalsValue(OperationStatus.deleted))
+            ..orderBy([(o) => OrderingTerm.asc(o.orderIndex)]))
+          .get();
+      for (final op in list) {
+        await _restore(op);
+      }
+      await _forgetRemoved(id);
+      await _recalculateStats(id);
+      return true;
+    });
+  }
+
+  Future<void> permanentlyDeleteCustomer(String id) {
+    return transaction(() async {
+      if (await _customer(id, deleted: true) == null) return;
+      await (delete(customers)..where((c) => c.id.equals(id))).go();
+      await _forgetRemoved(id);
+      await _purge(operations.customerId.equals(id));
+    });
+  }
+
+  String _removedKey(String id) => 'removedWith_$id';
+
+  Future<void> _forgetRemoved(String id) => (delete(appSettings)
+        ..where((s) => s.name.equals(_removedKey(id))))
+      .go();
+
+  Future<CustomerRow?> _customer(String id, {required bool deleted}) =>
+      (select(customers)
+            ..where((c) => c.id.equals(id) & c.isDeleted.equals(deleted)))
+          .getSingleOrNull();
+
+  Future<int> _nextCustomerOrder() async {
+    final last = await (select(customers)
+          ..orderBy([(c) => OrderingTerm.desc(c.orderIndex)])
+          ..limit(1))
+        .getSingleOrNull();
+    return (last?.orderIndex ?? 0) + 1;
+  }
+}
