@@ -429,3 +429,49 @@ extension PurgeRules on AppDatabase {
     await (delete(cardGroups)..where((g) => g.groupKey.isNotIn(used))).go();
   }
 }
+
+extension PriceRules on AppDatabase {
+  /// تعديل السعر: رقم ملصق جديد والقديم يلغى نهائياً.
+  Future<OperationRow?> updateOperation(String opId,
+      {required int newAmount}) {
+    return transaction(() async {
+      final op = await _liveOperation(opId);
+      if (op == null) return null;
+      final customer = await (select(customers)
+            ..where((c) => c.id.equals(op.customerId)))
+          .getSingleOrNull();
+
+      var serial = op.serial;
+      if (newAmount != op.amount) {
+        final n = await _nextCounter('serialCounter', 1050);
+        await into(retiredSerials).insert(
+            RetiredSerialsCompanion.insert(serial: op.serial),
+            mode: InsertMode.insertOrIgnore);
+        serial = 'TA1-$n';
+      }
+      final last = await (select(operations)
+            ..orderBy([(o) => OrderingTerm.desc(o.orderIndex)])
+            ..limit(1))
+          .getSingle();
+
+      await (update(operations)..where((o) => o.id.equals(opId))).write(
+        OperationsCompanion(
+          serial: Value(serial),
+          amount: Value(newAmount),
+          customerName: Value(customer?.primaryName ?? op.customerName),
+          orderIndex: Value(last.orderIndex + 1),
+        ),
+      );
+      await _recalculateStats(op.customerId);
+      return (select(operations)..where((o) => o.id.equals(opId)))
+          .getSingle();
+    });
+  }
+
+  Future<bool> isRetiredSerial(String serial) async {
+    final row = await (select(retiredSerials)
+          ..where((r) => r.serial.equals(serial)))
+        .getSingleOrNull();
+    return row != null;
+  }
+}
