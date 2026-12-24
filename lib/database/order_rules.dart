@@ -194,9 +194,7 @@ extension ConfirmRules on AppDatabase {
     String? bestKey;
     DateTime? bestStart;
     for (final o in list) {
-      final k = stage == OperationStatus.confirmed
-          ? o.readyGroupKey
-          : o.newGroupKey;
+      final k = _keyOfStage(o, stage);
       if (k == null) continue;
       final s = await _groupStart(k);
       if (s == null) continue;
@@ -216,5 +214,60 @@ extension ConfirmRules on AppDatabase {
     await into(cardGroups)
         .insert(CardGroupsCompanion.insert(groupKey: key, startedAt: start));
     return key;
+  }
+}
+
+extension DeliveryRules on AppDatabase {
+  Future<void> deliverOperationsToDriver(List<String> opIds) =>
+      _bulkDelivery(opIds, OperationStatus.outForDelivery);
+
+  Future<void> markOperationsDelivered(List<String> opIds) =>
+      _bulkDelivery(opIds, OperationStatus.delivered);
+
+  /// كل الطلبات بوقت واحد، وتنحفظ سوة أو ولا شي.
+  Future<void> _bulkDelivery(List<String> opIds, OperationStatus stage) {
+    return transaction(() async {
+      final now = DateTime.now();
+      final customerIds = <String>{};
+      for (final opId in opIds) {
+        final op = await _liveOperation(opId);
+        if (op == null) continue;
+        customerIds.add(op.customerId);
+        if (op.status == stage) continue;
+        final key = await _findOpenKey(op.customerId, stage) ??
+            await _createKey(op.customerId, stage, now);
+        final change = stage == OperationStatus.outForDelivery
+            ? OperationsCompanion(
+                status: Value(stage),
+                outForDeliveryAt: Value(now),
+                deliveryGroupKey: Value(key),
+              )
+            : OperationsCompanion(
+                status: Value(stage),
+                deliveredAt: Value(now),
+                deliveredGroupKey: Value(key),
+              );
+        await (update(operations)..where((o) => o.id.equals(opId)))
+            .write(change);
+      }
+      for (final c in customerIds) {
+        await _recalculateStats(c);
+      }
+    });
+  }
+
+  String? _keyOfStage(OperationRow o, OperationStatus stage) {
+    switch (stage) {
+      case OperationStatus.unconfirmed:
+        return o.newGroupKey;
+      case OperationStatus.confirmed:
+        return o.readyGroupKey;
+      case OperationStatus.outForDelivery:
+        return o.deliveryGroupKey;
+      case OperationStatus.delivered:
+        return o.deliveredGroupKey;
+      case OperationStatus.deleted:
+        return null;
+    }
   }
 }
