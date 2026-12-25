@@ -393,3 +393,36 @@ extension ScanQueries on AppDatabase {
     return 'TA1-${(row == null ? 1050 : int.parse(row.value)) + 1}';
   }
 }
+
+extension ScreenQueries on AppDatabase {
+  int get maxBatches => 5;
+
+  Future<List<Operation>> getLiveOperations() => _live();
+
+  /// كل المحذوفات، ومنها اللي انحذفت ويه عميلها. بترتيب الحذف مثل القديم.
+  Future<List<Operation>> getDeletedOperations() async {
+    final rows = await (select(operations)
+          ..where((o) => o.status.equalsValue(OperationStatus.deleted))
+          ..orderBy([
+            (o) => OrderingTerm.asc(o.deletedAt),
+            (o) => OrderingTerm.asc(o.orderIndex),
+          ]))
+        .get();
+    return rows.map((r) => r.toModel()).toList();
+  }
+
+  /// مفتاح بطاقة الطلب بمرحلته الحالية.
+  String? getStageGroupKey(Operation o) => switch (o.status) {
+        OperationStatus.unconfirmed => o.newGroupKey,
+        OperationStatus.confirmed => o.readyGroupKey,
+        OperationStatus.outForDelivery => o.deliveryGroupKey,
+        OperationStatus.delivered => o.deliveredGroupKey,
+        OperationStatus.deleted => null,
+      };
+
+  Future<DateTime?> getGroupStart(String? key) async =>
+      key == null ? null : await _cardStart(key);
+
+  Future<DateTime?> getStageStartForOperation(Operation o) =>
+      getGroupStart(getStageGroupKey(o));
+}
