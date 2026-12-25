@@ -322,6 +322,7 @@ extension RestoreRules on AppDatabase {
           .getSingleOrNull();
       if (op == null || !await _customerExists(op.customerId)) return false;
       if (await isRestoreLocked(op)) return false;
+      if (await _deliveredMate(op) != null) return false;
       await _restore(op, toNew: true);
       await _recalculateStats(op.customerId);
       return true;
@@ -343,7 +344,9 @@ extension RestoreRules on AppDatabase {
       await _rememberLocks();
       final open = <OperationRow>[];
       for (final op in list) {
-        if (!await isRestoreLocked(op)) open.add(op);
+        if (!await isRestoreLocked(op) && await _deliveredMate(op) == null) {
+          open.add(op);
+        }
       }
       if (open.isEmpty) return false;
       for (final op in open) {
@@ -362,6 +365,9 @@ extension RestoreRules on AppDatabase {
           ..where((s) => s.name.equals('locked_${op.id}')))
         .getSingleOrNull();
     if (kept != null) return true;
+    if (op.previousStatus == OperationStatus.outForDelivery) {
+      return _deliveredCardInTrash(op);
+    }
     final stage = op.previousStatus;
     final deletedAt = op.deletedAt;
     if (deletedAt == null ||
@@ -386,6 +392,66 @@ extension RestoreRules on AppDatabase {
     }
     return sent;
   }
+  /// حذف من «جاري التوصيل» ومجموعته وصلت: المستخدم لازم يختار.
+  Future<bool> needsDeliveredChoice(String opId) async {
+    final op = await _trashed(opId);
+    return op != null && await _deliveredMate(op) != null;
+  }
+
+  Future<bool> restoreToDeliveredCard(String opId) {
+    return transaction(() async {
+      final op = await _trashed(opId);
+      if (op == null || !await _customerExists(op.customerId)) return false;
+      if (await isRestoreLocked(op)) return false;
+      final mate = await _deliveredMate(op);
+      if (mate == null) return false;
+      await _restore(op);
+      await (update(operations)..where((o) => o.id.equals(opId))).write(
+        OperationsCompanion(
+          status: const Value(OperationStatus.delivered),
+          deliveredAt: Value(mate.deliveredAt),
+          deliveredGroupKey: Value(mate.deliveredGroupKey),
+        ),
+      );
+      await _recalculateStats(op.customerId);
+      return true;
+    });
+  }
+
+  Future<OperationRow?> _trashed(String opId) => (select(operations)
+        ..where((o) =>
+            o.id.equals(opId) &
+            o.status.equalsValue(OperationStatus.deleted)))
+      .getSingleOrNull();
+
+  Future<List<OperationRow>> _deliveryMates(OperationRow op) async {
+    final key = op.deliveryGroupKey;
+    if (op.previousStatus != OperationStatus.outForDelivery || key == null) {
+      return [];
+    }
+    return (select(operations)
+          ..where((o) =>
+              o.deliveryGroupKey.equals(key) & o.id.equals(op.id).not()))
+        .get();
+  }
+
+  Future<OperationRow?> _deliveredMate(OperationRow op) async {
+    for (final o in await _deliveryMates(op)) {
+      if (o.status == OperationStatus.delivered) return o;
+    }
+    return null;
+  }
+
+  Future<bool> _deliveredCardInTrash(OperationRow op) async {
+    final mates = await _deliveryMates(op);
+    if (mates.any((o) =>
+        o.status == OperationStatus.outForDelivery ||
+        o.status == OperationStatus.delivered)) {
+      return false;
+    }
+    return mates.any((o) => o.previousStatus == OperationStatus.delivered);
+  }
+
   Future<bool> _customerExists(String id) async {
     final c = await (select(customers)
           ..where((c) => c.id.equals(id) & c.isDeleted.equals(false)))
@@ -457,10 +523,20 @@ extension PurgeRules on AppDatabase {
   Future<void> _purge(Expression<bool> target) {
     return transaction(() async {
       await _rememberLocks();
+      final doomed = await (select(operations)
+            ..where((o) =>
+                target & o.status.equalsValue(OperationStatus.deleted)))
+          .get();
+      final lostCards = doomed
+          .where((o) => o.previousStatus == OperationStatus.delivered)
+          .map((o) => o.deliveryGroupKey)
+          .whereType<String>()
+          .toSet();
       final count = await (delete(operations)
             ..where((o) =>
                 target & o.status.equalsValue(OperationStatus.deleted)))
           .go();
+      await _lockOrphans(lostCards);
       if (count > 0) await _pruneCardGroups();
     });
   }
@@ -471,12 +547,34 @@ extension PurgeRules on AppDatabase {
           ..where((o) => o.status.equalsValue(OperationStatus.deleted)))
         .get();
     for (final o in trash) {
-      if (await isRestoreLocked(o)) {
+      if (o.previousStatus != OperationStatus.outForDelivery &&
+          await isRestoreLocked(o)) {
         await into(appSettings).insertOnConflictUpdate(
             AppSettingsCompanion.insert(name: 'locked_${o.id}', value: '1'));
       }
     }
   }
+  /// انمسحت البطاقة المستلمة كلها: قفل رفيقها المحذوف يصير دائم.
+  Future<void> _lockOrphans(Set<String> lostCards) async {
+    if (lostCards.isEmpty) return;
+    final all = await select(operations).get();
+    for (final o in all) {
+      if (o.status != OperationStatus.deleted ||
+          o.previousStatus != OperationStatus.outForDelivery ||
+          !lostCards.contains(o.deliveryGroupKey)) {
+        continue;
+      }
+      final proof = all.any((m) =>
+          m.deliveryGroupKey == o.deliveryGroupKey &&
+          (m.status == OperationStatus.delivered ||
+              m.previousStatus == OperationStatus.delivered));
+      if (!proof) {
+        await into(appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(name: 'locked_${o.id}', value: '1'));
+      }
+    }
+  }
+
   Future<void> _pruneCardGroups() async {
     final used = <String>{};
     for (final o in await select(operations).get()) {
