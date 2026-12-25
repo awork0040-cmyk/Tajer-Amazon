@@ -333,3 +333,63 @@ extension CustomerQueries on AppDatabase {
     return results;
   }
 }
+
+class OperationCardInfo {
+  const OperationCardInfo({
+    required this.operation,
+    required this.customerId,
+    required this.customerName,
+    this.batchKey,
+    this.isConfirmed = false,
+    this.isDelivery = false,
+    this.isDelivered = false,
+  });
+  final Operation operation;
+  final String customerId;
+  final String customerName;
+  final String? batchKey;
+  final bool isConfirmed;
+  final bool isDelivery;
+  final bool isDelivered;
+}
+
+extension ScanQueries on AppDatabase {
+  /// يشمل المحذوف، حتى الماسح يگول إنه محذوف.
+  Future<Operation?> getOperationBySerial(String serial) async {
+    final row = await (select(operations)
+          ..where((o) => o.serial.equals(serial)))
+        .getSingleOrNull();
+    return row?.toModel();
+  }
+
+  Future<OperationCardInfo?> getOperationCardInfo(String serial) async {
+    final op = await getOperationBySerial(serial);
+    if (op == null || op.status == OperationStatus.deleted) return null;
+    final customer = await getCustomerById(op.customerId);
+    final ready = op.status == OperationStatus.confirmed;
+    return OperationCardInfo(
+      operation: op,
+      customerId: op.customerId,
+      customerName: customer?.primaryName ?? op.customerName,
+      batchKey: ready ? _readyKey(op) : null,
+      isConfirmed: ready,
+      isDelivery: op.status == OperationStatus.outForDelivery,
+      isDelivered: op.status == OperationStatus.delivered,
+    );
+  }
+
+  /// طلبات آخر 24 ساعة، الأحدث أولاً.
+  Future<List<Operation>> getRecentOperations(DateTime now) async =>
+      (await _live())
+          .where((o) => now.difference(o.createdAt).inHours < 24)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  /// رقم الملصق الجاي للمعاينة، بدون حجز.
+  Future<String> peekNextSerial() async {
+    final row = await (select(appSettings)
+          ..where((s) => s.name.equals('serialCounter')))
+        .getSingleOrNull();
+    return 'TA1-${(row == null ? 1050 : int.parse(row.value)) + 1}';
+  }
+}
