@@ -302,7 +302,7 @@ extension CustomerQueries on AppDatabase {
   Future<List<CustomerRow>> searchCustomers(String query,
       {bool onlyVip = false, bool includePhone = true}) async {
     final q = normalizeArabic(query);
-    final phone = query.trim();
+    final phone = latinDigits(query.trim());
     return (await getCustomers()).where((c) {
       if (onlyVip && !c.isVip) return false;
       if (q.isEmpty) return true;

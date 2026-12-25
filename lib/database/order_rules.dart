@@ -641,6 +641,14 @@ extension CustomerRules on AppDatabase {
   Future<void> addCustomer(CustomersCompanion c) {
     return transaction(() async {
       await into(customers).insert(c.copyWith(
+        primaryPhone: c.primaryPhone.present
+            ? Value(c.primaryPhone.value == null
+                ? null
+                : latinDigits(c.primaryPhone.value!))
+            : null,
+        secondaryPhones: c.secondaryPhones.present
+            ? Value(c.secondaryPhones.value.map(latinDigits).toList())
+            : null,
         orderIndex: Value(await _nextCustomerOrder()),
         lastUsedAt: Value(DateTime.now()),
       ));
@@ -651,7 +659,15 @@ extension CustomerRules on AppDatabase {
     return transaction(() async {
       final old = await _customer(c.id, deleted: false);
       if (old == null) return;
+      if (c.primaryName != old.primaryName) {
+        await (update(operations)..where((o) => o.customerId.equals(c.id)))
+            .write(OperationsCompanion(customerName: Value(c.primaryName)));
+      }
       await update(customers).replace(c.copyWith(
+        primaryPhone: Value(c.primaryPhone == null
+            ? null
+            : latinDigits(c.primaryPhone!)),
+        secondaryPhones: c.secondaryPhones.map(latinDigits).toList(),
         isDeleted: false,
         orderIndex: old.orderIndex,
         lastUsedAt: Value(DateTime.now()),
@@ -784,6 +800,11 @@ extension CustomerRules on AppDatabase {
     return (last?.orderIndex ?? 0) + 1;
   }
 }
+
+/// الأرقام العربية والفارسية تصير إنگليزية.
+String latinDigits(String input) => input.replaceAllMapped(
+    RegExp(r'[\u0660-\u0669\u06F0-\u06F9]'),
+    (m) => '${m[0]!.codeUnitAt(0) & 0xF}');
 
 String normalizeArabic(String input) {
   if (input.isEmpty) return '';
