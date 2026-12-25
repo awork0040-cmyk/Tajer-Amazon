@@ -1,42 +1,61 @@
 # السجل الحي
-> آخر تحديث: 2026-12-23
+> آخر تحديث: 2026-12-25
 
 ## الحالة الحالية
-- نشط: THEME-MODE, SCANNER-UNIFIED, SCANNER-ORDERS, SCANNER-SEARCH, SORTING-CAMERA, QR-VIEWER, STATUS-LABELS, LIST-ANIMATION, PRICE-LIMIT, SOUND-VIBRATION
+- نشط: THEME-MODE, SCANNER-UNIFIED, SCANNER-ORDERS, SCANNER-SEARCH, SORTING-CAMERA, QR-VIEWER, STATUS-LABELS, LIST-ANIMATION, PRICE-LIMIT, DB-REBUILD (فرع database-rebuild، غير مربوط بالتطبيق)
 - معطّل: لا شيء
 
 ## المهمة الحالية
-- لا توجد مهمة مفتوحة. تم إغلاق تعديلات SOUND-VIBRATION بالكود، وبانتظار بناء APK واختبارها فعلياً على الموبايل مع باقي النقاط المؤجلة.
+- DB-REBUILD: قواعد التغيير والحذف والاسترجاع بـ lib/database/order_rules.dart. آخر فحص 94/94 وآخر حفظ b23f424. باقي قاعدة الثلاث أزرار، ثم دوال القراءة، ثم ربط الشاشات
+
+## القواعد المتفق عليها (تحل محل ما يخالفها بـ HANDOFF_DATABASE.md)
+- كل تسليم للسائق بطاقة مستقلة بتاريخه، وتنتقل كما هي لـ«تم التوصيل» بدون دمج مع قديمة (السبب: كل بطاقة طلبية وأرشيف)
+- استرجاع طلب أو بطاقة من «جديد/جاهز» يرجع لـ«جديد»: ينضم للبطاقة المفتوحة، أو لبطاقته إن كان أصله جديد، وإلا بطاقة بتاريخ الطلب
+- قفل الاسترجاع: طلب من جديد/جاهز راحت بطاقته كلها للسائق بعد حذفه. يبقى بالسلة بدون استرجاع. القفل يبقى حتى لو انمسح دليله نهائياً
+- البطاقة التي تفرغ بالحذف تتجمع محذوفاتها ببطاقة سلة واحدة (حتى لو قسم منها راح للسائق)، ومدتها من آخر حذف. استرجاعها يرجع غير المقفول فقط
+- إذا فرغت البطاقة بالتسليم لا بالحذف فلا تجميع
+- استرجاع بطاقة إلى «جاري التوصيل» يبقيها منفصلة بتاريخها. و«تم التوصيل» ترجع لنفس بطاقتها وتاريخها
+- استرجاع العميل يرجع كل شي كما كان، والمحذوف قبل حذفه يبقى بالسلة
+- المسح التلقائي: طلبات وبطاقات 5 أيام، عميل 30 يوم مع طلباته المحذوفة معه. يشترط المدة وعدد أيام فتح التطبيق معاً (ضد خطأ تاريخ الموبايل)
 
 ## ما أُنجز في آخر جلسة
-
-### SOUND-VIBRATION (نقطة 8)
-- الملفات المعدلة: `lib/services/sound_service.dart`، `lib/screens/sounds_vibration_screen.dart`، `lib/screens/home_screen.dart`، `lib/widgets/shared_widgets.dart`، وإضافة `assets/audio/tap.mp3` (1536 بايت) وحذف `transition.mp3`
-- نتيجة الفحص: `volumeLevel` و `vibrationLevel` و `scanSound`/`scanVibration`/`errorVibration` كانت مربوطة أصلاً، والمشاكل الفعلية كانت غياب المعاينة الفورية، تجاهل `vibrateLight()` للشدة، الحد الأدنى `1%`، وتعطّل `buttonSound`/`playTap()`
-- السلايدرات: ضبط الحد من `0.1` إلى `1.0` (`10%–100%`) بخطوات `10%` (`divisions: 9`) لأن `1%` غير محسوس/غير مسموع مع وجود سويتش إيقاف منفصل، مع إضافة معاينة `onChangeEnd` (`playScan()` للصوت و `vibrateMedium()` للاهتزاز)
-- الاهتزاز: ربط `vibrateLight()` بـ `_strength` وتأمين `amplitude` داخل `.clamp(1, 255)`
-- صوت الضغط (`buttonSound` / `playTap`): تفعيل `playTap()` على `audio/tap.mp3` مستقلاً عن `_enabled` (يفحص `buttonSound` مباشرة حتى لا يكتمه إطفاء صوت المسح). استخدمت 3 مشغّلات بالتناوب (`_tapPlayers`) مع `PlayerMode.lowLatency` لأندرويد وحماية زمنية `45ms` لتفادي التعلّق عند الضغط السريع المتكرر (ظهر التعليق بالمتصفح قبل هذا الإصلاح)
-- نقاط استدعاء `playTap()`: معاينة تشغيل سويتش `buttonSound` بـ `sounds_vibration_screen.dart`، أزرار الرئيسية الـ 6 عبر الدالة المشتركة بـ `home_screen.dart`، وفي `shared_widgets.dart` (زر الأيقونة المشترك، زري الإلغاء والتأكيد، وعناصر القوائم المشتركة)
-- تنظيف: حذف `_transitionPlayer` و `playTransition()` من `sound_service.dart` بعد حذف `transition.mp3` (لا توجد استدعاءات أخرى في `lib/`)
-- الفحص والحالة: `flutter analyze` نظيف (أخطاء 0، تحذيرات 0) على تعديلات السلايدرات و `home_screen` و `shared_widgets`؛ آخر خطوتين (تجميع المشغّلات وحذف `playTransition`) أكد المستخدم نجاحهما بـ «تم» دون لصق مخرجات `analyze`. الحالة: مكتمل بالكود / غير مختبَر على APK والموبايل بعد (الصوت جُرّب على المتصفح فقط)
+- خمس تعديلات: بطاقة مستقلة لكل تسليم / الاسترجاع إلى جديد / قفل الاسترجاع وسد ثغرة المسح / تجميع البطاقة الفارغة / المسح التلقائي مع أيام الفتح
+- فحوصات $HOME/tajer_dbtest (خارج Git): distribute 7, batch 6, shelf 9, customer 7, price 7, purge 7, restore 8, delete 6, delivery 7, confirm 8, add 7, lock 9, auto 6 = 94
+- الفحص: cp lib/database/*.dart "$HOME/tajer_dbtest/lib/database/" ثم من داخل المجلد dart run bin/check_NAME.dart
+- كلها على مجلد الفحص، لم تختبر داخل التطبيق
 
 ## ما واقف/مؤجل
-- اختبار على الموبايل (APK): `SOUND-VIBRATION`، `LIST-ANIMATION` (خطوة 5)، نافذة تعديل السعر بآخر الطلبات، `PRICE-LIMIT`، طلب هدية
-- تحذير analyze واحد: `quick_sale_screen.dart:387` (`unnecessary_null_comparison`) خارج الأسطر المعدلة، لم يُفحص
-- `THEME-MODE`: ربط الشاشات بالثيم مؤجل لجرد المستخدم، الوضع الفاتح ينحفظ بلا تغيير بصري
-- نقطة 4: تنبيه بطاقة العميل قابل للضغط (ينقل من الجديدة للجاهزة) لم تبدأ
-- نقاط 0–7: غير مختبرة على الهاتف (تعديل `AndroidManifest` للواتساب يحتاج APK جديد)
-- `_torchOn` و `_toggleTorch` بـ `scanner_screen.dart`: تنظيف مؤجل
-- `scanWindow` لم يُجرَّب، وزر الفلاش بـ `sorting_camera_screen.dart` لم يُفحص
-- شكل الأزرار السفلية: قرار المستخدم معلّق
-- تحديث `README.md` و `Change Log` للجلسة السابقة وهذه الجلسة (لم يُكتبا بعد)
+- DB (متفق ولم ينفذ): استرجاع طلب حذف من «جاري التوصيل» وبطاقته وصلت: ثلاث أزرار (رجعه لنفس بطاقته المستلمة بتاريخها كأنه لم يحذف / حذف نهائي مع تأكيد ثاني / تراجع). الحالي يرجعه لجاري التوصيل
+- واجهة (عند الربط): تأكيد لكل حذف واسترجاع، تنبيه حذف جديد/جاهز «إذا راحت البطاقة للسائق، ما تگدر ترجّع هذا الطلب»، شكل المقفول «بطاقته صارت ويا السائق» (isRestoreLocked)، استدعاء autoPurge عند كل فتح
+- التطبيق الحالي (main وشاشات DataService) على السلوك القديم: دمج البطاقات، واسترجاع قد يطلع بطاقتين جاهز
+- لم يفحص: وجود حذف تلقائي 30 يوم بالتطبيق الحالي، ومنع تكرار اسم العميل بالقاعدة
+- SOUND-VIBRATION: المتفق: الصوت 1-100 فعلياً، الاهتزاز 1-100 (قوة أو مدة، والخطأ نبضتين)، الافتراضي صوت 100 واهتزاز 80. حالة الكود متضاربة وتتفحص
+- LIST-ANIMATION (lib/widgets/animated_list_item.dart): الخطوة 5 تنتظر حكم المستخدم على APK
+  - المشكلة: القوائم تختفي لحظة عند الفتح، وعند السحب تظهر العناصر كأنها تتحمل
+  - السبب: كل بطاقة تبدأ مخفية وتنتظر ثم تتدرج، وتعيد ذلك بالسحب
+  - رغبته: تدرج متتابع عند الفتح وتبديل التبويب والبحث، بلا فراغ وبلا تدرج عند السحب
+  - التسلسل: (1) عند الفتح فقط بلا انتظار (2) دائماً عدا السحب (3) 350ms ضاع التتابع (4) تتابع و200ms وشفافية 0.25 غير مريح على الويب (5) الحالي: بداية 0.0، الأولى والسحب فوراً والباقي بالتتابع
+  - يؤثر على: إدارة الطلبات، اختيار العميل، الفرز، آخر الطلبات، قائمة العملاء
+- APK الجديد ما يتنصب إلا بعد حذف القديم (المرجح اختلاف التوقيع، غير مفحوص): ينحل قبل الإطلاق
+- اختبار على الموبايل: LIST-ANIMATION، نافذة تعديل السعر، PRICE-LIMIT (7 أرقام)، طلب هدية، شاشات الكاميرا، نقاط 0-7 (تعديل AndroidManifest للواتساب يحتاج APK جديد)
+- تحذير analyze: quick_sale_screen.dart:387 لم يفحص
+- THEME-MODE: ربط الشاشات بالثيم مؤجل لجرد المستخدم
+- تنبيه بطاقة العميل القابل للضغط (من الجديدة للجاهزة) لم يبدأ
+- _torchOn و_toggleTorch بـ scanner_screen.dart: تنظيف مؤجل
+- scanWindow لم يجرب، وزر الفلاش بـ sorting_camera_screen.dart لم يفحص
+- شكل الأزرار السفلية: قرار معلق
 
 ## ما القادم
-1. بناء APK واختبار `SOUND-VIBRATION` (الصوت، الاهتزاز بمختلف الدرجات، الضغط السريع المتكرر على `tap.mp3`) مع `LIST-ANIMATION` و `PRICE-LIMIT` ونقاط 0–7
-2. نقطة 4 (تنبيه بطاقة العميل القابل للضغط)
-3. تحديث `README.md` و `Change Log`
+1. قاعدة الثلاث أزرار بالقاعدة مع فحصها
+2. دوال القراءة، ثم تجهيز المتصفح وفتح القاعدة، ثم تحويل كل الشاشات
+3. دمج Change Log بـ README.md (لم يدمج بعد)
 
 ## سياق حرج
+- تحذير: لا دمج لـ database-rebuild بـ main قبل تحويل كل الشاشات
+- تحذير: لا flutter pub upgrade ولا ترقية Flutter/Dart
+- تحذير: انمسح order_rules.dart وcustomer_operations_screen.dart بسبب غير معروف (2026-12-24) ورجعا بـ git restore. افحص git status قبل كل s، وأي D لا تحفظ
+- تحذير: بسجل الأوامر مسح قديم لـ /sdcard/Download/tajer-release.jks: تأكد من وجود نسخة من مفتاح التوقيع
+- ملاحظة: اختصار v ينفذ محتوى الحافظة مباشرة. مقترح غير موافق عليه: يعرض الأمر ويسأل قبل التنفيذ
 - تحذير: ألوان الراديو/Switch بشاشة المظهر مثبتة يدوياً لحد ربط الشاشات
-- تحذير: 3 أماكن تستدعي `CustomerOperationsScreen`، اثنان يمرران `batchKey` والثالث بدون
-- نسخ احتياطية بمجلد HOME: `animated_list_item.dart.bak`، `recent_operations_screen.dart.bak_price`، `quick_sale.bak_limit`، `recent_operations.bak_limit`، `customer_operations.bak_limit`، `sound_service.dart.bak_snd`، `sounds_vibration_screen.dart.bak_snd`، `sound_service.dart.bak_tap`، `sounds_vibration_screen.dart.bak_tap`، `sound_service.dart.bak_dbg`، `sound_service.dart.bak_tap2`، `sounds_vibration_screen.dart.bak_tap2`، `sound_service.dart.bak_pool`، `home_screen.dart.bak_tap`، `shared_widgets.dart.bak_tap`، `sound_service.dart.bak_tr`
+- تحذير: 3 أماكن تستدعي CustomerOperationsScreen، اثنان يمرران batchKey والثالث بدون
+- نسخ احتياطية بـ HOME: ملفات *.bak* و LIVE.md.bak_2026-12-25
