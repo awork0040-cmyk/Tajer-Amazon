@@ -275,3 +275,61 @@ extension TrashQueries on AppDatabase {
       (await getDeletedSingleOperations(now)).length +
       (await getDeletedCards(now)).length;
 }
+
+extension CustomerQueries on AppDatabase {
+  Future<List<CustomerRow>> getCustomers() => (select(customers)
+        ..where((c) => c.isDeleted.equals(false))
+        ..orderBy([(c) => OrderingTerm.asc(c.orderIndex)]))
+      .get();
+
+  Future<CustomerRow?> getCustomerById(String id) => (select(customers)
+        ..where((c) => c.id.equals(id) & c.isDeleted.equals(false)))
+      .getSingleOrNull();
+
+  /// الأحدث استعمالاً أولاً، واللي ما استعمل بالآخر.
+  int _byRecency(CustomerRow a, CustomerRow b) {
+    final x = a.lastUsedAt;
+    final y = b.lastUsedAt;
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return y.compareTo(x);
+  }
+
+  Future<List<CustomerRow>> getCustomersByRecency() async =>
+      [...await getCustomers()]..sort(_byRecency);
+
+  Future<List<CustomerRow>> searchCustomers(String query,
+      {bool onlyVip = false, bool includePhone = true}) async {
+    final q = normalizeArabic(query);
+    final phone = query.trim();
+    return (await getCustomers()).where((c) {
+      if (onlyVip && !c.isVip) return false;
+      if (q.isEmpty) return true;
+      if (normalizeArabic(c.primaryName).startsWith(q)) return true;
+      if (c.aliases.any((a) => normalizeArabic(a).startsWith(q))) return true;
+      return includePhone &&
+          ((c.primaryPhone ?? '').contains(phone) ||
+              c.secondaryPhones.any((p) => p.contains(phone)));
+    }).toList();
+  }
+
+  /// الاسم الأساسي، ثم الكنية، ثم الرقم. وداخل كل مجموعة الأحدث أولاً.
+  Future<List<CustomerRow>> searchCustomersByRecency(String query,
+      {bool onlyVip = false, bool includePhone = true}) async {
+    final results = await searchCustomers(query,
+        onlyVip: onlyVip, includePhone: includePhone);
+    final q = normalizeArabic(query);
+    int rank(CustomerRow c) {
+      if (q.isEmpty || normalizeArabic(c.primaryName).startsWith(q)) return 0;
+      if (c.aliases.any((a) => normalizeArabic(a).startsWith(q))) return 1;
+      return 2;
+    }
+
+    results.sort((a, b) {
+      final byRank = rank(a).compareTo(rank(b));
+      return byRank != 0 ? byRank : _byRecency(a, b);
+    });
+    return results;
+  }
+}
