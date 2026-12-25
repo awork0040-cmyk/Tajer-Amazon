@@ -693,9 +693,21 @@ extension CustomerRules on AppDatabase {
   }
 
   /// يرجع العميل ويه الطلبات اللي انحذفت ويه حذفه فقط.
-  Future<bool> restoreCustomer(String id) {
+  Future<bool> restoreCustomer(String id, {String? newName}) {
     return transaction(() async {
-      if (await _customer(id, deleted: true) == null) return false;
+      final trashed = await _customer(id, deleted: true);
+      if (trashed == null) return false;
+      final finalName = newName?.trim() ?? trashed.primaryName;
+      if (finalName.isEmpty ||
+          await isPrimaryNameTaken(finalName, excludeCustomerId: id)) {
+        return false;
+      }
+      if (finalName != trashed.primaryName) {
+        await (update(customers)..where((c) => c.id.equals(id)))
+            .write(CustomersCompanion(primaryName: Value(finalName)));
+        await (update(operations)..where((o) => o.customerId.equals(id)))
+            .write(OperationsCompanion(customerName: Value(finalName)));
+      }
       await (update(customers)..where((c) => c.id.equals(id))).write(
         CustomersCompanion(
           isDeleted: const Value(false),
@@ -731,6 +743,28 @@ extension CustomerRules on AppDatabase {
     });
   }
 
+  /// الاسم مستعمل عند عميل حالي (اللي بالسلة ما ينحسب).
+  Future<bool> isPrimaryNameTaken(String name,
+      {String? excludeCustomerId}) async {
+    final wanted = normalizeArabic(name);
+    if (wanted.isEmpty) return false;
+    final list = await (select(customers)
+          ..where((c) => c.isDeleted.equals(false)))
+        .get();
+    return list.any((c) =>
+        c.id != excludeCustomerId &&
+        normalizeArabic(c.primaryName) == wanted);
+  }
+
+  /// يرجع الاسم إذا لازم يتغير قبل الاسترجاع، وإلا null.
+  Future<String?> restoreNameConflict(String id) async {
+    final trashed = await _customer(id, deleted: true);
+    if (trashed == null) return null;
+    final taken = await isPrimaryNameTaken(trashed.primaryName,
+        excludeCustomerId: id);
+    return taken ? trashed.primaryName : null;
+  }
+
   String _removedKey(String id) => 'removedWith_$id';
 
   Future<void> _forgetRemoved(String id) => (delete(appSettings)
@@ -749,6 +783,19 @@ extension CustomerRules on AppDatabase {
         .getSingleOrNull();
     return (last?.orderIndex ?? 0) + 1;
   }
+}
+
+String normalizeArabic(String input) {
+  if (input.isEmpty) return '';
+  String s = input.trim();
+  s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '');
+  s = s.replaceAll(RegExp('[إأآا]'), 'ا');
+  s = s.replaceAll('ى', 'ي');
+  s = s.replaceAll('ة', 'ه');
+  s = s.replaceAll('ؤ', 'و');
+  s = s.replaceAll('ئ', 'ي');
+  s = s.replaceAll(RegExp(r'\s+'), ' ');
+  return s.toLowerCase();
 }
 
 final _displaced = Expando<List<String>>();
