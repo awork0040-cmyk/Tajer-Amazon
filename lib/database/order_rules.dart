@@ -1116,6 +1116,23 @@ extension AutoPurgeRules on AppDatabase {
     });
   }
 
+  /// الأيام الباقية للمسح: الأكبر بين شرط التاريخ وشرط أيام الفتح.
+  Future<int> daysLeft(
+      String key, DateTime from, DateTime now, int days) async {
+    final row = await (select(appSettings)..where((s) => s.name.equals(key)))
+        .getSingleOrNull();
+    final parts = row?.value.split(',') ?? const ['', '0', ''];
+    final count = parts[0] == from.toUtc().toIso8601String()
+        ? int.parse(parts[1])
+        : 0;
+    final time = from.add(Duration(days: days)).difference(now);
+    final byDate = time.isNegative
+        ? 0
+        : (time.inMicroseconds / Duration.microsecondsPerDay).ceil();
+    final byOpen = count >= days ? 0 : days - count;
+    return byDate > byOpen ? byDate : byOpen;
+  }
+
   /// يعد أيام الفتح المختلفة بعد يوم الحذف، ويبدي من جديد إذا تغير وقت الحذف.
   Future<bool> _isDue(String key, DateTime from, DateTime now, int days) async {
     final row = await (select(appSettings)..where((s) => s.name.equals(key)))

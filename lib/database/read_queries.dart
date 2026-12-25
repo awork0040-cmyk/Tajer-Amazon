@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import '../models/operation_model.dart';
 import 'app_database.dart';
+import 'order_rules.dart';
 
 extension OperationRowModel on OperationRow {
   Operation toModel() => Operation(
@@ -151,4 +152,126 @@ extension ReadQueries on AppDatabase {
     cards.sort((a, b) => b.date.compareTo(a.date));
     return cards;
   }
+}
+
+class TrashOrder {
+  const TrashOrder(this.operation, this.daysLeft);
+  final Operation operation;
+  final int daysLeft;
+}
+
+class DeletedCardData {
+  const DeletedCardData({
+    required this.batchId,
+    required this.customerId,
+    required this.customerName,
+    required this.operations,
+    required this.deletedAt,
+    required this.daysLeft,
+  });
+  final String batchId;
+  final String customerId;
+  final String customerName;
+  final List<Operation> operations;
+  final DateTime? deletedAt;
+  final int daysLeft;
+  int get ordersCount => operations.length;
+  int get totalAmount => operations.fold<int>(0, (sum, o) => sum + o.amount);
+}
+
+class TrashCustomer {
+  const TrashCustomer(this.customer, this.daysLeft);
+  final CustomerRow customer;
+  final int daysLeft;
+}
+
+extension TrashQueries on AppDatabase {
+  /// المحذوف، بدون اللي انحذف ويه عميله (ذاك ضمن عنصر العميل). الأحدث أولاً.
+  Future<List<OperationRow>> _trashRows() async {
+    final held = <String>{};
+    final gone = await (select(customers)
+          ..where((c) => c.isDeleted.equals(true)))
+        .get();
+    for (final c in gone) {
+      final saved = await (select(appSettings)
+            ..where((s) => s.name.equals('removedWith_${c.id}')))
+          .getSingleOrNull();
+      held.addAll(saved?.value.split(',') ?? const <String>[]);
+    }
+    final rows = await (select(operations)
+          ..where((o) => o.status.equalsValue(OperationStatus.deleted))
+          ..orderBy([(o) => OrderingTerm.asc(o.orderIndex)]))
+        .get();
+    final list = rows.where((o) => !held.contains(o.id)).toList();
+    final never = DateTime(0);
+    list.sort((x, y) =>
+        (y.deletedAt ?? never).compareTo(x.deletedAt ?? never));
+    return list;
+  }
+
+  Future<int> _orderDays(OperationRow o, DateTime now) async {
+    final at = o.deletedAt;
+    return at == null ? 5 : await daysLeft('days_${o.id}', at, now, 5);
+  }
+
+  Future<List<TrashOrder>> getDeletedSingleOperations(DateTime now) async {
+    final result = <TrashOrder>[];
+    for (final o in await _trashRows()) {
+      if (o.deletedBatchId != null) continue;
+      result.add(TrashOrder(o.toModel(), await _orderDays(o, now)));
+    }
+    return result;
+  }
+
+  Future<List<DeletedCardData>> getDeletedCards(DateTime now) async {
+    final grouped = <String, List<OperationRow>>{};
+    for (final o in await _trashRows()) {
+      final id = o.deletedBatchId;
+      if (id != null) grouped.putIfAbsent(id, () => []).add(o);
+    }
+    final cards = <DeletedCardData>[];
+    for (final entry in grouped.entries) {
+      var left = 0;
+      for (final o in entry.value) {
+        final days = await _orderDays(o, now);
+        if (days > left) left = days;
+      }
+      final list = [...entry.value]
+        ..sort((x, y) => x.orderIndex.compareTo(y.orderIndex));
+      cards.add(DeletedCardData(
+        batchId: entry.key,
+        customerId: list.first.customerId,
+        customerName: list.first.customerName,
+        operations: list.map((o) => o.toModel()).toList(),
+        deletedAt: entry.value.first.deletedAt,
+        daysLeft: left,
+      ));
+    }
+    return cards;
+  }
+
+  Future<List<TrashCustomer>> getDeletedCustomers(DateTime now) async {
+    final gone = await (select(customers)
+          ..where((c) => c.isDeleted.equals(true))
+          ..orderBy([(c) => OrderingTerm.asc(c.orderIndex)]))
+        .get();
+    final result = <TrashCustomer>[];
+    for (final c in gone) {
+      final at = await (select(appSettings)
+            ..where((s) => s.name.equals('customerDeletedAt_${c.id}')))
+          .getSingleOrNull();
+      final left = at == null
+          ? 30
+          : await daysLeft(
+              'days_c_${c.id}', DateTime.parse(at.value), now, 30);
+      result.add(TrashCustomer(c, left));
+    }
+    return result;
+  }
+
+  /// مثل القديم: كل عميل = 1، كل بطاقة = 1، كل طلب مفرد = 1.
+  Future<int> deletedTrashCount(DateTime now) async =>
+      (await getDeletedCustomers(now)).length +
+      (await getDeletedSingleOperations(now)).length +
+      (await getDeletedCards(now)).length;
 }
