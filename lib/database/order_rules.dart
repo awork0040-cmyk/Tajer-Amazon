@@ -808,7 +808,7 @@ String latinDigits(String input) => input.replaceAllMapped(
 
 String normalizeArabic(String input) {
   if (input.isEmpty) return '';
-  String s = input.trim();
+  String s = latinDigits(input).replaceAll('ـ', '').trim();
   s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '');
   s = s.replaceAll(RegExp('[إأآا]'), 'ا');
   s = s.replaceAll('ى', 'ي');
