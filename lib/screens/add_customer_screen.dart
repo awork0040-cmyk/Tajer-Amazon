@@ -33,6 +33,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   String _initialPhone = '';
   String _initialAddress = '';
   String _initialNotes = '';
+  String _initialSecondary = '';
 
   @override
   void initState() {
@@ -53,6 +54,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       _initialPhone = _phoneController.text;
       _initialAddress = _addressController.text;
       _initialNotes = _notesController.text;
+      _initialSecondary = widget.customerToEdit!.secondaryPhones
+          .take(2)
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)
+          .join('|');
       
       int count = 0;
       for (var p in widget.customerToEdit!.secondaryPhones) {
@@ -74,12 +80,18 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     super.dispose();
   }
 
+  String get _secondaryText => _secondaryPhones
+      .map((c) => c.text.trim())
+      .where((p) => p.isNotEmpty)
+      .join('|');
+
   bool get _hasChanges {
     return _nameController.text != _initialName ||
            _aliasController.text != _initialAlias ||
            _phoneController.text != _initialPhone ||
            _addressController.text != _initialAddress ||
-           _notesController.text != _initialNotes;
+           _notesController.text != _initialNotes ||
+           _secondaryText != _initialSecondary;
   }
 
   Future<bool> _onWillPop() async {
