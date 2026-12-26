@@ -7,6 +7,7 @@ import 'services/data_service.dart';
 import 'services/settings_service.dart';
 import 'services/sound_service.dart';
 import 'screens/home_screen.dart';
+import 'database/database_gate.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -125,7 +126,7 @@ class _TajerAmazonAppState extends State<TajerAmazonApp> {
             onPointerDown: _handlePointerDown,
             onPointerUp: _handlePointerUp,
             onPointerCancel: _handlePointerCancel,
-            child: child!,
+            child: DatabaseGate(child: child!),
           ),
         );
       },
