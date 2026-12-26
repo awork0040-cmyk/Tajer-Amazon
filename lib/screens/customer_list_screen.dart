@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../widgets/animated_list_item.dart';
 import '../models/customer_model.dart';
-import '../services/data_service.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
 import 'add_customer_screen.dart';
 import 'customer_profile_screen.dart';
 
@@ -17,6 +19,17 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   int _filterType = 0;
+  late Stream<List<MockCustomer>> _customers;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    _customers = watchCustomers(_searchQuery, onlyVip: _filterType == 1);
+  }
 
   @override
   void dispose() {
@@ -40,12 +53,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
               ListTile(
                 leading: Icon(Icons.people, color: _filterType == 0 ? kPrimary : kTextSecondary),
                 title: Text('الكل', style: TextStyle(color: _filterType == 0 ? kPrimary : kTextPrimary)),
-                onTap: () { setState(() => _filterType = 0); Navigator.pop(context); },
+                onTap: () { setState(() { _filterType = 0; _reload(); }); Navigator.pop(context); },
               ),
               ListTile(
                 leading: Icon(Icons.star, color: _filterType == 1 ? Colors.amber : kTextSecondary),
                 title: Text('المميزون', style: TextStyle(color: _filterType == 1 ? Colors.amber : kTextPrimary)),
-                onTap: () { setState(() => _filterType = 1); Navigator.pop(context); },
+                onTap: () { setState(() { _filterType = 1; _reload(); }); Navigator.pop(context); },
               ),
               const SizedBox(height: 16),
             ],
@@ -58,10 +71,15 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   Future<void> _openAddCustomer() async {
     final newCustomer = await Navigator.push<MockCustomer>(
       context,
-      MaterialPageRoute(builder: (_) => const AddCustomerScreen(isFullVersion: true)),
+      MaterialPageRoute(
+        builder: (_) => AddCustomerScreen(
+          isFullVersion: true,
+          isNameTaken: (name) => appDb.isPrimaryNameTaken(name),
+          onSave: addNewCustomer,
+        ),
+      ),
     );
     if (newCustomer != null) {
-      DataService.instance.addCustomer(newCustomer);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -129,13 +147,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           title: const Text('العملاء المعتمدون', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
           actions: [IconButton(icon: Icon(Icons.filter_list, color: _filterType == 1 ? Colors.amber : kPrimary), onPressed: _showFilterSheet)],
         ),
-        body: ListenableBuilder(
-          listenable: DataService.instance,
-          builder: (context, _) {
-            final customers = DataService.instance.searchCustomersByRecency(
-              _searchQuery,
-              onlyVip: _filterType == 1,
-            );
+        body: StreamBuilder<List<MockCustomer>>(
+          stream: _customers,
+          builder: (context, snapshot) {
+            final customers = snapshot.data ?? const <MockCustomer>[];
             return Column(
               children: [
                 const SizedBox(height: 10),
@@ -146,14 +161,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     child: TextField(
                       controller: _searchController,
                       style: const TextStyle(color: kTextPrimary, fontSize: 14),
-                      onChanged: (v) => setState(() => _searchQuery = v),
+                      onChanged: (v) => setState(() { _searchQuery = v; _reload(); }),
                       decoration: InputDecoration(
                         hintText: 'ابحث بالاسم أو الهاتف...',
                         hintStyle: const TextStyle(color: kTextSecondary, fontSize: 13),
                         prefixIcon: const Icon(Icons.search, color: kTextSecondary, size: 20),
                         suffixIcon: _searchQuery.isEmpty ? null : IconButton(
                           icon: const Icon(Icons.close, color: kTextSecondary, size: 16),
-                          onPressed: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                          onPressed: () { _searchController.clear(); setState(() { _searchQuery = ''; _reload(); }); },
                         ),
                         border: InputBorder.none,
                         contentPadding: const EdgeInsets.symmetric(vertical: 14),
@@ -164,7 +179,11 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 ),
                 const SizedBox(height: 10),
                 Expanded(
-                  child: customers.isEmpty
+                  child: snapshot.hasError
+                      ? Center(child: Text('تعذرت القراءة: ${snapshot.error}', style: const TextStyle(color: kTextSecondary)))
+                      : !snapshot.hasData
+                      ? const Center(child: CircularProgressIndicator())
+                      : customers.isEmpty
                       ? Center(child: Text(
                           _searchQuery.isEmpty
                               ? (_filterType == 1 ? 'لا يوجد عملاء مميزون' : 'لا يوجد عملاء بعد.')

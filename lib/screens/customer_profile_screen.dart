@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
-import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../widgets/db_feedback.dart';
 import 'add_customer_screen.dart';
 import 'customer_history_screen.dart';
 
@@ -19,13 +21,20 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   static const Color _kRed = Color(0xFFE53935);
   static const double _gap = 14;
   static const double _pad = 18;
+  late final Stream<CustomerProfileData> _data = watchCustomerProfile(widget.customerId);
 
   Future<void> _openEditScreen(MockCustomer customer) async {
-    final updated = await Navigator.push<MockCustomer>(
+    await Navigator.push<MockCustomer>(
       context,
-      MaterialPageRoute(builder: (_) => AddCustomerScreen(customerToEdit: customer, isFullVersion: true)),
+      MaterialPageRoute(
+        builder: (_) => AddCustomerScreen(
+          customerToEdit: customer,
+          isFullVersion: true,
+          isNameTaken: (name) => appDb.isPrimaryNameTaken(name, excludeCustomerId: customer.id),
+          onSave: saveCustomerEdits,
+        ),
+      ),
     );
-    if (updated != null) DataService.instance.updateCustomer(updated);
   }
 
   BoxDecoration _cardDecoration() {
@@ -74,7 +83,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   }
 
   void _toggleVip() {
-    DataService.instance.toggleVip(widget.customerId);
+    runDb(context, () => appDb.toggleVip(widget.customerId));
   }
 
   void _showDeleteDialog(MockCustomer customer) {
@@ -99,10 +108,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     Navigator.pop(ctx);
-                    DataService.instance.deleteCustomer(customer.id);
-                    Navigator.pop(context);
+                    final navigator = Navigator.of(context);
+                    if (await runDb(context, () => appDb.deleteCustomer(customer.id))) navigator.pop();
                   },
                   style: ElevatedButton.styleFrom(backgroundColor: _kRed, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
                   child: const Text('حذف', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
@@ -119,16 +128,26 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
-          final customer = DataService.instance.getCustomerById(widget.customerId);
+      child: StreamBuilder<CustomerProfileData>(
+        stream: _data,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return Scaffold(
+              backgroundColor: kScaffoldBg,
+              appBar: AppBar(backgroundColor: Colors.transparent),
+              body: Center(
+                child: snapshot.hasError
+                    ? Text('تعذرت القراءة: ${snapshot.error}', style: const TextStyle(color: kTextSecondary))
+                    : const CircularProgressIndicator(),
+              ),
+            );
+          }
+          final customer = snapshot.data!.customer;
           if (customer == null) {
             return const Scaffold(backgroundColor: kScaffoldBg, body: Center(child: Text('العميل غير موجود', style: TextStyle(color: kTextSecondary))));
           }
 
-          final delivered = DataService.instance.getOperationsForCustomer(customer.id)
-              .where((o) => o.status == OperationStatus.delivered).toList();
+          final delivered = snapshot.data!.delivered;
           final deliveredCount = delivered.length;
           final deliveredTotal = delivered.fold<int>(0, (s, o) => s + o.amount);
 

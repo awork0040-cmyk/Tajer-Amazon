@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/customer_store.dart';
 
 const Color kSilver = Color(0xFFB0BEC5);
 
@@ -15,6 +14,7 @@ class CustomerHistoryScreen extends StatefulWidget {
 }
 
 class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
+  late final Stream<CustomerProfileData> _data = watchCustomerProfile(widget.customerId);
   BoxDecoration _neumorphicDecoration({Color? color, double radius = 16}) {
     return BoxDecoration(
       color: color ?? kSurfaceColor,
@@ -62,11 +62,10 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
-          final delivered = DataService.instance.getOperationsForCustomer(widget.customerId)
-              .where((o) => o.status == OperationStatus.delivered).toList()
+      child: StreamBuilder<CustomerProfileData>(
+        stream: _data,
+        builder: (context, snapshot) {
+          final delivered = [...?snapshot.data?.delivered]
             ..sort((a, b) => (b.deliveredAt ?? b.createdAt).compareTo(a.deliveredAt ?? a.createdAt));
           final totalAmount = delivered.fold<int>(0, (s, o) => s + o.amount);
 
@@ -94,7 +93,11 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   ),
                   const SizedBox(height: 12),
                   Expanded(
-                    child: delivered.isEmpty
+                    child: snapshot.hasError
+                        ? Center(child: Text('تعذرت القراءة: ${snapshot.error}', style: const TextStyle(color: kTextSecondary)))
+                        : !snapshot.hasData
+                        ? const Center(child: CircularProgressIndicator())
+                        : delivered.isEmpty
                         ? const Center(child: Text('لا توجد طلبات مكتملة بعد', style: TextStyle(color: kTextSecondary, fontSize: 14)))
                         : ListView.separated(
                             padding: const EdgeInsets.symmetric(horizontal: 16),

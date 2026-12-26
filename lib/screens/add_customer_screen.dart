@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
-import '../services/data_service.dart';
+import '../widgets/db_feedback.dart';
 
 class AddCustomerScreen extends StatefulWidget {
   final bool isFullVersion;
   final MockCustomer? customerToEdit;
-
-  const AddCustomerScreen({Key? key, this.isFullVersion = true, this.customerToEdit}) : super(key: key);
+  final Future<bool> Function(String name) isNameTaken;
+  final Future<void> Function(MockCustomer customer) onSave;
+  const AddCustomerScreen({Key? key, this.isFullVersion = true, this.customerToEdit, required this.isNameTaken, required this.onSave}) : super(key: key);
 
   @override
   State<AddCustomerScreen> createState() => _AddCustomerScreenState();
@@ -24,6 +25,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   String? _nameError;
   String? _phoneError;
   bool _isVip = false;
+  bool _saving = false;
+  bool _done = false;
 
   String _initialName = '';
   String _initialAlias = '';
@@ -106,7 +109,14 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     return null;
   }
 
-  void _onSave() {
+  Future<void> _onSave() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    await runDb(context, _validateAndSave);
+    if (mounted && !_done) setState(() => _saving = false);
+  }
+
+  Future<void> _validateAndSave() async {
     _nameError = null;
     _phoneError = null;
 
@@ -114,13 +124,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
     if (trimmedName.isEmpty) {
       _nameError = 'اسم العميل مطلوب';
-    } else if (DataService.instance.isPrimaryNameTaken(
-      trimmedName,
-      excludeCustomerId: widget.customerToEdit?.id,
-    )) {
+    } else if (await widget.isNameTaken(trimmedName)) {
       _nameError = 'هذا الاسم موجود مسبقاً لعميل آخر. جرّب اسماً مختلفاً، أو أضفه كاسم مستعار.';
     }
 
+    if (!mounted) return;
     if (widget.isFullVersion || _phoneController.text.isNotEmpty) {
       _phoneError = _validatePhone(_phoneController.text.trim());
     }
@@ -141,6 +149,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       isVip: _isVip,
     );
 
+    await widget.onSave(newCustomer);
+    if (!mounted) return;
+    _done = true;
     Navigator.pop(context, newCustomer);
   }
 
@@ -163,10 +174,13 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     TextInputType? keyboardType,
     String? errorText,
   }) {
-    return TextFormField(
+    final isPhone = keyboardType == TextInputType.phone;
+    final field = TextFormField(
       controller: controller,
       maxLines: maxLines,
       keyboardType: keyboardType,
+      textDirection: isPhone ? TextDirection.ltr : null,
+      textAlign: isPhone ? TextAlign.right : TextAlign.start,
       style: const TextStyle(color: kTextPrimary, fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
@@ -179,6 +193,21 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         border: InputBorder.none,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
       ),
+    );
+    if (!isPhone) return field;
+    // أول دخول للخانة: المؤشر بعد آخر رقم
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (!focused) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          controller.selection =
+              TextSelection.collapsed(offset: controller.text.length);
+        });
+      },
+      child: field,
     );
   }
 
@@ -261,7 +290,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       boxShadow: [BoxShadow(color: kPrimaryDark.withOpacity(0.4), blurRadius: 12, offset: const Offset(0, 6))],
                     ),
                     child: ElevatedButton(
-                      onPressed: _onSave,
+                      onPressed: _saving ? null : _onSave,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: kPrimaryDark,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

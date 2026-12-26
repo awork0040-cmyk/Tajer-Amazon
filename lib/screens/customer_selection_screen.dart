@@ -31,10 +31,16 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
   Future<void> _openAddCustomer() async {
     final newCustomer = await Navigator.push<MockCustomer>(
       context,
-      MaterialPageRoute(builder: (_) => const AddCustomerScreen(isFullVersion: false)),
+      MaterialPageRoute(
+        builder: (_) => AddCustomerScreen(
+          isFullVersion: false,
+          // مؤقت: البيع السريع بعده على DataService
+          isNameTaken: (name) async => DataService.instance.isPrimaryNameTaken(name),
+          onSave: (c) async => DataService.instance.addCustomer(c),
+        ),
+      ),
     );
     if (newCustomer != null) {
-      DataService.instance.addCustomer(newCustomer);
       if (!mounted) return;
       Navigator.pop(context, CustomerSelectionResult(id: newCustomer.id, isNew: true));
     }
