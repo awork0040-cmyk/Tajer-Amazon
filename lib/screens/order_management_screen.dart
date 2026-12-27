@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/backup_data.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/order_store.dart';
+import '../database/orders_view.dart';
+import '../database/read_queries.dart';
+import '../database/settings_queries.dart';
+import '../widgets/saving_confirm_dialog.dart';
 import '../widgets/animated_list_item.dart';
 import 'customer_operations_screen.dart' as cust_ops;
 import 'customer_profile_screen.dart';
@@ -26,11 +33,17 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   late int _deliverySubTab;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  final Stream<OrdersView> _view = watchOrdersView();
+  final Stream<int> _trashCount = watchTrashCount();
+  late OrdersView _data;
 
   @override
   void initState() {
     super.initState();
-    _deliverySubTab = DataService.instance.lastDeliverySubTab;
+    _deliverySubTab = 0;
+    appDb.getLastDeliverySubTab().then((v) {
+      if (mounted) setState(() => _deliverySubTab = v);
+    });
   }
 
   @override
@@ -71,10 +84,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   /// زر سلة المحذوفات (الزاوية اليسرى بالشريط العلوي) مع رقم أحمر صغير
   /// بعدد العناصر المحذوفة، يختفي لما تكون السلة فارغة.
   Widget _buildTrashButton() {
-    return ListenableBuilder(
-      listenable: DataService.instance,
-      builder: (context, _) {
-        final count = DataService.instance.deletedTrashCount;
+    return StreamBuilder<int>(
+      stream: _trashCount,
+      builder: (context, snap) {
+        final count = snap.data ?? 0;
         return SizedBox(
           width: 70,
           child: Center(
@@ -151,24 +164,30 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     ));
   }
 
+  Future<String?> _lookupSerial(String serial) async {
+    if (await appDb.isLostSerial(serial)) {
+      return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
+    }
+    return checkSerial(serial);
+  }
+
   Future<void> _openScannerForSearch() async {
     final serial = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث عن طلب')),
+      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث عن طلب', lookup: _lookupSerial)),
     );
     if (serial == null || serial.isEmpty) return;
-
-    final info = DataService.instance.getOperationCardInfo(serial);
+    _data = await loadOrdersView();
+    final info = await appDb.getOperationCardInfo(serial);
+    if (!mounted) return;
     if (info == null) {
       _showSnack('لا يوجد طلب بهذا الرمز', kDanger);
       return;
     }
-
     if (info.isDelivery || info.isDelivered) {
       _showDeliveryWarning(info);
       return;
     }
-
     final r = await Navigator.push(
       context,
       MaterialPageRoute(
@@ -188,16 +207,16 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     final isDelivered = info.isDelivered;
     final targetStatus = isDelivered ? OperationStatus.delivered : OperationStatus.outForDelivery;
     // بطاقة المرحلة الصحيحة للطلب الممسوح (مجموعته)، وليس كل طلبات العميل
-    final groupKey = DataService.instance.getStageGroupKey(info.operation);
-    final custOps = DataService.instance.getOperationsForCustomer(info.customerId);
+    final groupKey = _data.getStageGroupKey(info.operation);
+    final custOps = _data.getOperationsForCustomer(info.customerId);
     final List<Operation> targetOps = custOps
         .where((o) =>
             o.status == targetStatus &&
-            (groupKey == null || DataService.instance.getStageGroupKey(o) == groupKey))
+            (groupKey == null || _data.getStageGroupKey(o) == groupKey))
         .toList();
 
     // تاريخ بداية البطاقة في مرحلة التوصيل (ثابت)، وليس أحدث createdAt أو deliveredAt
-    final DateTime? date = DataService.instance.getStageStartForOperation(info.operation);
+    final DateTime? date = _data.getStageStartForOperation(info.operation);
 
     final totalAmount = targetOps.fold<int>(0, (s, o) => s + o.amount);
     final dateStr = date != null ? _formatDate(date) : '—';
@@ -289,6 +308,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   }
 
   void _openFullDeliveryScreen(String customerId, String customerName, {required bool isDeliveredTab, String? groupKey}) {
+    final stream = watchOrdersView();
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -299,205 +319,58 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           formatAmount: _formatAmount,
           formatDate: _formatDate,
           onCancelOrder: _onCancelSingleOrder,
+          stream: stream,
           groupKey: groupKey,
         ),
       ),
     );
   }
 
-  void _onCancelSingleOrder(String opId) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('إلغاء الطلب', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: const Text('سيُنقل هذا الطلب إلى سلة المحذوفات.\nوعند استعادته سيرجع لنفس حالته السابقة.', style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    DataService.instance.cancelDeliveryOrder(opId);
-                    Navigator.pop(ctx);
-                    _showSnack('تم نقل الطلب لسلة المحذوفات', kDanger);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kDanger,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('تأكيد الإلغاء', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+  Future<bool> _onCancelSingleOrder(String opId) async {
+    final ok = await confirmSave(context,
+        title: 'إلغاء الطلب',
+        message: 'سيُنقل هذا الطلب إلى سلة المحذوفات.\nوعند استعادته سيرجع لنفس حالته السابقة.',
+        confirmLabel: 'تأكيد الإلغاء',
+        color: kDanger,
+        action: () => appDb.cancelDeliveryOrder(opId));
+    if (ok && mounted) _showSnack('تم نقل الطلب لسلة المحذوفات', kDanger);
+    return ok;
   }
 
-  void _onMarkAsDelivered(String customerId, String customerName, {List<Operation>? targetOps}) {
-    final ops = targetOps ??
-        DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
-    if (ops.isEmpty) return;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('تأكيد التوصيل', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text(
-          'هل تم توصيل طلبات $customerName بنجاح؟\nسيتم نقل ${ops.length} طلب إلى الأرشيف (تم التوصيل).',
-          style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    // وقت إتمام التوصيل موحّد لكل المجموعة
-                    DataService.instance.markOperationsDelivered(
-                      ops.map((o) => o.id).toList(),
-                    );
-                    Navigator.pop(ctx);
-                    _showSnack('تم التوصيل بنجاح', kGreen);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimary.withOpacity(0.78),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('تم التوصيل', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+  Future<void> _onMarkAsDelivered(String customerId, String customerName, {required List<Operation> targetOps}) async {
+    if (targetOps.isEmpty) return;
+    final ids = targetOps.map((o) => o.id).toList();
+    final ok = await confirmSave(context,
+        title: 'تأكيد التوصيل',
+        message: 'هل تم توصيل طلبات $customerName بنجاح؟\nسيتم نقل ${ids.length} طلب إلى الأرشيف (تم التوصيل).',
+        confirmLabel: 'تم التوصيل',
+        color: kPrimary.withOpacity(0.78),
+        action: () => appDb.markOperationsDelivered(ids));
+    if (ok && mounted) _showSnack('تم التوصيل بنجاح', kGreen);
   }
 
-  void _onCancelOrder(String customerId, {List<Operation>? targetOps}) {
-    final ops = targetOps ??
-        DataService.instance.getOperationsForCustomer(customerId).where((o) => o.status == OperationStatus.outForDelivery).toList();
-    if (ops.isEmpty) return;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('إلغاء الطلب', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('سيتم نقل ${ops.length} طلب إلى سلة المحذوفات.\nوعند استعادتها سترجع لنفس حالتها السابقة.', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    // إلغاء بطاقة التوصيل: تُحذف كبطاقة واحدة وتظهر بالسلة عنصراً واحداً
-                    DataService.instance.deleteOperationsAsCard(ops.map((o) => o.id).toList());
-                    Navigator.pop(ctx);
-                    _showSnack('تم نقل الطلبات لسلة المحذوفات', kDanger);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kDanger,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('تأكيد الإلغاء', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+  Future<void> _onCancelOrder(String customerId, {required List<Operation> targetOps}) async {
+    if (targetOps.isEmpty) return;
+    final ids = targetOps.map((o) => o.id).toList();
+    final ok = await confirmSave(context,
+        title: 'إلغاء الطلب',
+        message: 'سيتم نقل ${ids.length} طلب إلى سلة المحذوفات.\nوعند استعادتها سترجع لنفس حالتها السابقة.',
+        confirmLabel: 'تأكيد الإلغاء',
+        color: kDanger,
+        action: () => appDb.deleteOperationsAsCard(ids));
+    if (ok && mounted) _showSnack('تم نقل الطلبات لسلة المحذوفات', kDanger);
   }
 
-  void _confirmDeleteCustomerCard(String customerId, String customerName, List<Operation> ops) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('حذف الطلبات', style: TextStyle(color: kTextPrimary, fontSize: 17, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text(
-          'سيتم حذف ${ops.length} طلب للعميل ($customerName) ونقلها إلى سلة المحذوفات. هل تريد المتابعة؟',
-          style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    // حذف البطاقة كاملة: تظهر بالسلة عنصراً واحداً وتُستعاد كلها معاً
-                    DataService.instance.deleteOperationsAsCard(ops.map((o) => o.id).toList());
-                    _showSnack('تم نقل الطلبات إلى سلة المحذوفات', kDanger);
-                  },
-                  style: ElevatedButton.styleFrom(backgroundColor: kDanger),
-                  child: const Text('حذف', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+  Future<void> _confirmDeleteCustomerCard(String customerId, String customerName, List<Operation> ops) async {
+    final ids = ops.map((o) => o.id).toList();
+    final ok = await confirmSave(context,
+        title: 'حذف الطلبات',
+        message: 'سيتم حذف ${ids.length} طلب للعميل ($customerName) ونقلها إلى سلة المحذوفات. هل تريد المتابعة؟',
+        confirmLabel: 'حذف',
+        color: kDanger,
+        plain: true,
+        action: () => appDb.deleteOperationsAsCard(ids));
+    if (ok && mounted) _showSnack('تم نقل الطلبات إلى سلة المحذوفات', kDanger);
   }
 
   void _showCardLongPressSheet({
@@ -602,7 +475,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   }
 
   int _countOps(String customerId, OperationStatus status) {
-    return DataService.instance
+    return _data
         .getOperationsForCustomer(customerId)
         .where((o) => o.status == status)
         .length;
@@ -646,23 +519,28 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           title: const Text('إدارة الطلبات', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
           actions: [_buildTrashButton()],
         ),
-        body: ListenableBuilder(
-          listenable: DataService.instance,
-          builder: (context, _) {
+        body: StreamBuilder<OrdersView>(
+          stream: _view,
+          builder: (context, snap) {
+            final view = snap.data;
+            if (view == null) {
+              return Center(child: snap.hasError ? const Text('تعذر تحميل الطلبات', style: TextStyle(color: kDanger)) : const CircularProgressIndicator());
+            }
+            _data = view;
             List<Operation> currentOps;
             if (_currentTab == 0) {
-              currentOps = DataService.instance.getUnconfirmedOperations();
+              currentOps = _data.getUnconfirmedOperations();
             } else if (_currentTab == 1) {
-              currentOps = DataService.instance.getConfirmedOperations();
+              currentOps = _data.getConfirmedOperations();
             } else {
               currentOps = _deliverySubTab == 0
-                  ? DataService.instance.getOutForDeliveryOperations()
-                  : DataService.instance.getDeliveredOperations();
+                  ? _data.getOutForDeliveryOperations()
+                  : _data.getDeliveredOperations();
             }
 
             final filteredOps = _searchQuery.isEmpty
                 ? currentOps
-                : currentOps.where((o) => DataService.instance.normalizeArabic(o.customerName).contains(DataService.instance.normalizeArabic(_searchQuery))).toList();
+                : currentOps.where((o) => normalizeArabic(o.customerName).contains(normalizeArabic(_searchQuery))).toList();
 
             final grouped = _groupByCustomer(filteredOps);
             final totalAmount = filteredOps.fold<int>(0, (sum, o) => sum + o.amount);
@@ -889,7 +767,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          DataService.instance.lastDeliverySubTab = index;
+          appDb.setLastDeliverySubTab(index);
           setState(() {
             _deliverySubTab = index;
             _searchController.clear();
@@ -933,7 +811,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   /// تاريخ بداية البطاقة: يُقرأ من تاريخ المجموعة المحفوظ. الاحتياط فقط
   /// لبيانات لم تُرحَّل (لا يحدث عملياً بعد التهيئة/الاستعادة).
   DateTime _groupStartFor(String groupKey, List<Operation> ops) {
-    final stored = DataService.instance.getGroupStart(groupKey);
+    final stored = _data.getGroupStart(groupKey);
     if (stored != null) return stored;
     return ops.map((o) => o.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
   }
@@ -960,7 +838,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     if (isConfirmed) {
       final List<ConfirmedOrderCardData> confirmedCards = [];
       for (final customerId in grouped.keys) {
-        confirmedCards.addAll(DataService.instance.getConfirmedCardsForCustomer(customerId));
+        confirmedCards.addAll(_data.getConfirmedCardsForCustomer(customerId));
       }
       confirmedCards.sort((a, b) => b.date.compareTo(a.date));
 
@@ -969,7 +847,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         itemCount: confirmedCards.length,
         itemBuilder: (context, index) {
           final card = confirmedCards[index];
-          final hasUnconfirmed = DataService.instance.hasUnconfirmedOrders(card.customerId);
+          final hasUnconfirmed = _data.hasUnconfirmedOrders(card.customerId);
 
           return AnimatedListItem(
             key: ValueKey('confirmed_${card.batchKey}'),
@@ -1040,7 +918,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     final Map<String, List<Operation>> groups = {};
     for (final list in grouped.values) {
       for (final op in list) {
-        final key = DataService.instance.getStageGroupKey(op) ?? '${op.customerId}_nogroup';
+        final key = _data.getStageGroupKey(op) ?? '${op.customerId}_nogroup';
         groups.putIfAbsent(key, () => []).add(op);
       }
     }
@@ -1065,7 +943,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         final customerName = ops.first.customerName;
         final total = ops.fold<int>(0, (sum, o) => sum + o.amount);
 
-        final hasConfirmedOps = DataService.instance.hasConfirmedOrders(customerId);
+        final hasConfirmedOps = _data.hasConfirmedOrders(customerId);
 
         // تاريخ بداية دخول البطاقة إلى المرحلة (ثابت)
         final cardDate = _groupStartFor(groupKey, ops);
@@ -1200,7 +1078,8 @@ class _DeliveryFullScreen extends StatelessWidget {
   final bool isDeliveredTab;
   final String Function(int) formatAmount;
   final String Function(DateTime) formatDate;
-  final void Function(String opId) onCancelOrder;
+  final Future<bool> Function(String opId) onCancelOrder;
+  final Stream<OrdersView> stream;
 
   /// إن وُجد: تُعرض عمليات هذه المجموعة (البطاقة) فقط.
   final String? groupKey;
@@ -1212,6 +1091,7 @@ class _DeliveryFullScreen extends StatelessWidget {
     required this.formatAmount,
     required this.formatDate,
     required this.onCancelOrder,
+    required this.stream,
     this.groupKey,
   });
 
@@ -1228,15 +1108,19 @@ class _DeliveryFullScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
+      child: StreamBuilder<OrdersView>(
+        stream: stream,
+        builder: (context, snap) {
+          final data = snap.data;
+          if (data == null) {
+            return Scaffold(backgroundColor: kScaffoldBg, body: Center(child: snap.hasError ? const Text('تعذر تحميل الطلبات', style: TextStyle(color: kDanger)) : const CircularProgressIndicator()));
+          }
           final targetStatus = isDeliveredTab ? OperationStatus.delivered : OperationStatus.outForDelivery;
-          final ops = DataService.instance
+          final ops = data
               .getOperationsForCustomer(customerId)
               .where((o) =>
                   o.status == targetStatus &&
-                  (groupKey == null || DataService.instance.getStageGroupKey(o) == groupKey))
+                  (groupKey == null || data.getStageGroupKey(o) == groupKey))
               .toList()
             ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
@@ -1353,7 +1237,10 @@ class _DeliveryFullScreen extends StatelessWidget {
                                       IconButton(
                                         icon: const Icon(Icons.cancel_outlined, color: kDanger),
                                         tooltip: 'إلغاء الطلب',
-                                        onPressed: () => onCancelOrder(op.id),
+                                        onPressed: () async {
+                                          final last = ops.length == 1;
+                                          if (await onCancelOrder(op.id) && last && context.mounted) Navigator.pop(context);
+                                        },
                                       ),
                                     ],
                                   ],
