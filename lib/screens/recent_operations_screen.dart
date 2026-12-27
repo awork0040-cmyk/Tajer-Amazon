@@ -143,6 +143,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
 
   void _showEditDialog(Operation op) {
     final amountController = TextEditingController(text: op.amount.toString());
+    final priceError = ValueNotifier<String?>(null);
     showDialog(
       context: context,
       builder: (ctx) => Directionality(
@@ -155,15 +156,21 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.w500),
           ),
-          content: TextField(
-            controller: amountController,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
-            autofocus: true,
-            style: const TextStyle(color: kTextPrimary),
-            decoration: const InputDecoration(
-              labelText: 'السعر الجديد',
-              labelStyle: TextStyle(color: kTextSecondary),
+          content: ValueListenableBuilder<String?>(
+            valueListenable: priceError,
+            builder: (_, error, __) => TextField(
+              controller: amountController,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+              autofocus: true,
+              style: const TextStyle(color: kTextPrimary),
+              onChanged: (_) => priceError.value = null,
+              decoration: InputDecoration(
+                labelText: 'السعر الجديد',
+                labelStyle: const TextStyle(color: kTextSecondary),
+                errorText: error,
+                errorMaxLines: 3,
+              ),
             ),
           ),
           actions: [
@@ -174,11 +181,11 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
             ElevatedButton(
               onPressed: () async {
                 final newAmount = int.tryParse(amountController.text.trim());
-                if (newAmount == null) { _showSnack('المبلغ غير صالح', Colors.red); return; }
+                if (newAmount == null) { priceError.value = amountError(0); return; }
                 if (newAmount == op.amount) { Navigator.pop(ctx); return; }
                 final error = amountError(newAmount);
-                if (error != null) { _showSnack(error, Colors.red); return; }
-                if (!PrinterService.instance.isConnected) { _showSnack('الطابعة غير متصلة، ما تغير السعر', Colors.red); return; }
+                if (error != null) { priceError.value = error; return; }
+                if (!PrinterService.instance.isConnected) { priceError.value = 'الطابعة غير متصلة، لم يتم تغيير السعر.'; return; }
                 Navigator.pop(ctx);
                 Operation? updated;
                 final done = await runDb(context, () async {

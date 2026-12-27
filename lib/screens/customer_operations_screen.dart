@@ -378,6 +378,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
 
   Future<void> _editOperationPrice(Operation op) async {
     final controller = TextEditingController(text: op.amount.toString());
+    final priceError = ValueNotifier<String?>(null);
     final newPrice = await showDialog<int>(
       context: context,
       builder: (ctx) => Directionality(
@@ -390,15 +391,21 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.w500),
           ),
-          content: TextField(
-            controller: controller,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
-            autofocus: true,
-            style: const TextStyle(color: kTextPrimary),
-            decoration: const InputDecoration(
-              labelText: 'السعر الجديد',
-              labelStyle: TextStyle(color: kTextSecondary),
+          content: ValueListenableBuilder<String?>(
+            valueListenable: priceError,
+            builder: (_, error, __) => TextField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+              autofocus: true,
+              style: const TextStyle(color: kTextPrimary),
+              onChanged: (_) => priceError.value = null,
+              decoration: InputDecoration(
+                labelText: 'السعر الجديد',
+                labelStyle: const TextStyle(color: kTextSecondary),
+                errorText: error,
+                errorMaxLines: 3,
+              ),
             ),
           ),
           actions: [
@@ -410,7 +417,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
               onPressed: () {
                 final parsed = int.tryParse(controller.text.replaceAll(',', '').trim());
                 if (parsed == null) {
-                  _showSnack('المبلغ غير صالح', _kDanger);
+                  priceError.value = amountError(0);
                   return;
                 }
                 if (parsed == op.amount) {
@@ -419,11 +426,11 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                 }
                 final error = amountError(parsed);
                 if (error != null) {
-                  _showSnack(error, _kDanger);
+                  priceError.value = error;
                   return;
                 }
                 if (!PrinterService.instance.isConnected) {
-                  _showSnack('الطابعة غير متصلة، لم يتم تغيير السعر', _kDanger);
+                  priceError.value = 'الطابعة غير متصلة، لم يتم تغيير السعر.';
                   return;
                 }
                 Navigator.pop(ctx, parsed);
