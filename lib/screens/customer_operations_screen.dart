@@ -3,7 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/backup_data.dart';
+import '../database/customer_ops_view.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/order_store.dart';
+import '../database/read_queries.dart';
+import '../services/printer_service.dart';
+import '../utils/amount_rule.dart';
+import '../widgets/db_feedback.dart';
+import '../widgets/saving_confirm_dialog.dart';
 import '../services/sticker_print_helper.dart';
 import 'delivery_receipt_screen.dart';
 import 'scanner_screen.dart';
@@ -38,6 +48,10 @@ class CustomerOperationsScreen extends StatefulWidget {
 class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   final ScrollController _scrollController = ScrollController();
   String? _highlightedOpId;
+  late final Stream<CustomerOpsView> _stream = watchCustomerOps(widget.customerId, widget.batchKey);
+  CustomerOpsView? _data;
+  String? _scannedKey;
+  bool _scrolled = false;
 
   @override
   void initState() {
@@ -49,9 +63,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     }
 
     if (_highlightedOpId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        Future.delayed(const Duration(milliseconds: 100), _scrollToHighlighted);
-      });
+      
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted) setState(() => _highlightedOpId = null);
       });
@@ -65,18 +77,11 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   }
 
   List<Operation> _getVisibleOps() {
-    if (widget.hideScanner) {
-      if (widget.batchKey != null) return DataService.instance.getConfirmedOperationsInBatch(widget.customerId, widget.batchKey!);
-      return DataService.instance
-          .getOperationsForCustomer(widget.customerId)
-          .where((o) => o.status == OperationStatus.confirmed)
-          .toList();
-    } else {
-      return DataService.instance
-          .getOperationsForCustomer(widget.customerId)
-          .where((o) => o.status == OperationStatus.unconfirmed)
-          .toList();
-    }
+    final d = _data;
+    if (d == null) return [];
+    if (widget.hideScanner && widget.batchKey != null) return [...d.batch];
+    final want = widget.hideScanner ? OperationStatus.confirmed : OperationStatus.unconfirmed;
+    return d.ops.where((o) => o.status == want).toList();
   }
 
   void _scrollToHighlighted() {
@@ -170,31 +175,30 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     }
   }
 
+  Future<String?> _lookupSerial(String serial) async {
+    if (await appDb.isLostSerial(serial)) {
+      return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
+    }
+    return checkSerial(serial);
+  }
+
   Future<void> _openScanner() async {
-    final initialUnconfirmed = DataService.instance
-        .getOperationsForCustomer(widget.customerId)
+    Future<int> countNew() async => (await appDb.getOperationsForCustomer(widget.customerId))
         .where((o) => o.status == OperationStatus.unconfirmed)
         .length;
-    if (initialUnconfirmed == 0) {
+    final total = await countNew();
+    if (!mounted) return;
+    if (total == 0) {
       _showSnack('تم تجهيز جميع الطلبات', _kGreen);
       return;
     }
-    final total = initialUnconfirmed;
+    var remaining = total;
     Operation? lastOp;
     bool allDone = false;
-
-    String fmt(int a) {
-      final s = a.toString();
-      final b = StringBuffer();
-      for (int i = 0; i < s.length; i++) {
-        if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
-        b.write(s[i]);
-      }
-      return b.toString();
-    }
+    String fmt(int a) => _formatAmount(a);
 
     Future<ScanOutcome> handleScan(String serial) async {
-      final op = DataService.instance.getOperationBySerial(serial);
+      final op = await appDb.getOperationBySerial(serial);
       if (op == null || op.status == OperationStatus.deleted) {
         return const ScanOutcome.fail('لا يوجد طلب بهذا الرمز');
       }
@@ -202,44 +206,41 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
         return const ScanOutcome.fail('هذا الطلب لا يخص هذا العميل');
       }
       lastOp = op;
-      if (op.status != OperationStatus.unconfirmed) {
-        return const ScanOutcome.fail('هذا الطلب قد تم تجهيزه');
+      if (op.status == OperationStatus.confirmed) {
+        return const ScanOutcome.fail('هذا الطلب جاهز مسبقاً.');
       }
-      DataService.instance.confirmOperation(op.id);
-      final remaining = DataService.instance
-          .getOperationsForCustomer(widget.customerId)
-          .where((o) => o.status == OperationStatus.unconfirmed)
-          .length;
+      if (op.status == OperationStatus.outForDelivery) {
+        return const ScanOutcome.fail('هذا الطلب مع السائق.');
+      }
+      if (op.status == OperationStatus.delivered) {
+        return const ScanOutcome.fail('هذا الطلب تم توصيله للعميل.');
+      }
+      try {
+        await appDb.confirmOperation(op.id);
+        final saved = await appDb.getOperationBySerial(serial);
+        if (saved != null) _scannedKey = appDb.getStageGroupKey(saved);
+        remaining = await countNew();
+      } catch (_) {
+        return const ScanOutcome.fail('لم يتم الحفظ، يرجى المحاولة مرة أخرى.');
+      }
       if (remaining == 0) {
         allDone = true;
-        return ScanOutcome.ok(
-            message: 'تم تأكيد الطلب ${op.serial}', close: true);
+        return ScanOutcome.ok(message: 'تم تأكيد الطلب ${op.serial}', close: true);
       }
       return ScanOutcome.ok(message: 'تم تأكيد الطلب ${op.serial}');
     }
 
     Widget buildCard(BuildContext ctx, ScanOutcome? last) {
-      final remaining = DataService.instance
-          .getOperationsForCustomer(widget.customerId)
-          .where((o) => o.status == OperationStatus.unconfirmed)
-          .length;
       final done = total - remaining;
       final op = lastOp;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'تم تجهيز $done من $total',
-            style: const TextStyle(
-                color: kPrimary, fontSize: 18, fontWeight: FontWeight.bold),
-          ),
+          Text('تم تجهيز $done من $total', style: const TextStyle(color: kPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
           if (op == null && last == null) ...[
             const SizedBox(height: 8),
-            const Text(
-              'وجّه الكاميرا نحو ستيكر الطلب',
-              style: TextStyle(color: kTextSecondary, fontSize: 13),
-            ),
+            const Text('وجّه الكاميرا نحو ستيكر الطلب', style: TextStyle(color: kTextSecondary, fontSize: 13)),
           ],
           if (op != null) ...[
             const SizedBox(height: 10),
@@ -247,34 +248,14 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    widget.customerName,
-                    style: const TextStyle(
-                        color: kTextPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Text(
-                  '${fmt(op.amount)} د.ع',
-                  style: const TextStyle(
-                      color: kTextPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold),
-                ),
+                Expanded(child: Text(widget.customerName, style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold))),
+                Text('${fmt(op.amount)} د.ع', style: const TextStyle(color: kTextPrimary, fontSize: 15, fontWeight: FontWeight.bold)),
               ],
             ),
           ],
           if (last != null && last.message.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              last.message,
-              style: TextStyle(
-                  color: last.success ? _kGreen : _kDanger,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold),
-            ),
+            Text(last.message, style: TextStyle(color: last.success ? _kGreen : _kDanger, fontSize: 14, fontWeight: FontWeight.bold)),
           ],
         ],
       );
@@ -285,6 +266,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       MaterialPageRoute(
         builder: (_) => ScannerScreen(
           title: 'طلبات ${widget.customerName}',
+          lookup: _lookupSerial,
           onScan: handleScan,
           cardBuilder: buildCard,
         ),
@@ -293,6 +275,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     if (!mounted) return;
     if (allDone) _showCompletionDialog();
   }
+
   void _showCompletionDialog() {
     showDialog(
       context: context,
@@ -335,7 +318,7 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
                     onPressed: () {
                       Navigator.pop(ctx);
                       Future.delayed(const Duration(milliseconds: 150), () {
-                        if (mounted) _showReceiptNow(exitAfterClose: true);
+                        if (mounted) _showReceiptNow(exitAfterClose: true, batchKey: _scannedKey);
                       });
                     },
                     style: ElevatedButton.styleFrom(
@@ -355,18 +338,22 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     );
   }
 
-  Future<void> _showReceiptNow({bool exitAfterClose = false}) async {
-    final customer = DataService.instance.getCustomerById(widget.customerId);
-    if (customer == null) return;
-    final ops = _getVisibleOps().where((o) => o.status == OperationStatus.confirmed).toList();
-    if (ops.isEmpty) return;
+  Future<void> _showReceiptNow({bool exitAfterClose = false, String? batchKey}) async {
+    final row = await appDb.getCustomerById(widget.customerId);
+    if (row == null) return;
+    final key = batchKey ?? widget.batchKey;
+    final ops = key != null
+        ? await appDb.getConfirmedOperationsInBatch(widget.customerId, key)
+        : (await appDb.getOperationsForCustomer(widget.customerId))
+            .where((o) => o.status == OperationStatus.confirmed)
+            .toList();
+    if (ops.isEmpty || !mounted) return;
     final total = ops.fold<int>(0, (s, o) => s + o.amount);
     final latest = ops.map((o) => o.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
-
     await showDialog(
       context: context,
       builder: (_) => DeliveryReceiptScreen(
-        customer: customer,
+        customer: row.toModel(),
         operations: ops,
         totalAmount: total,
         dateTime: latest,
@@ -375,60 +362,20 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
     if (exitAfterClose && mounted) Navigator.pop(context);
   }
 
-  void _onDeliverToDriver(String customerName) {
+  Future<void> _onDeliverToDriver(String customerName) async {
     final confirmedOps = _getVisibleOps().where((o) => o.status == OperationStatus.confirmed).toList();
     if (confirmedOps.isEmpty) return;
+    final ids = confirmedOps.map((o) => o.id).toList();
     final total = confirmedOps.fold<int>(0, (s, o) => s + o.amount);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('تسليم للسائق', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text(
-          'هل تريد تسليم طلبات العميل "$customerName" للسائق؟\nسيتم نقل ${confirmedOps.length} طلب (${_formatAmount(total)} د.ع) إلى حالة "جاري التوصيل".',
-          style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () {
-                    DataService.instance.deliverOperationsToDriver(
-                      confirmedOps.map((o) => o.id).toList(),
-                    );
-                    Navigator.pop(ctx);
-                    Navigator.pop(context, true);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimary.withOpacity(0.78),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('تسليم', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+    final ok = await confirmSave(context,
+        title: 'تسليم للسائق',
+        message: 'هل تريد تسليم طلبات العميل "$customerName" للسائق؟\nسيتم نقل ${ids.length} طلب (${_formatAmount(total)} د.ع) إلى حالة "جاري التوصيل".',
+        confirmLabel: 'تسليم',
+        color: kPrimary.withOpacity(0.78),
+        action: () => appDb.deliverOperationsToDriver(ids));
+    if (ok && mounted) Navigator.pop(context, true);
   }
+
   Future<void> _editOperationPrice(Operation op) async {
     final controller = TextEditingController(text: op.amount.toString());
     final newPrice = await showDialog<int>(
@@ -462,9 +409,24 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
             ElevatedButton(
               onPressed: () {
                 final parsed = int.tryParse(controller.text.replaceAll(',', '').trim());
-                if (parsed != null && parsed >= 0) {
-                  Navigator.pop(ctx, parsed);
+                if (parsed == null) {
+                  _showSnack('المبلغ غير صالح', _kDanger);
+                  return;
                 }
+                if (parsed == op.amount) {
+                  Navigator.pop(ctx);
+                  return;
+                }
+                final error = amountError(parsed);
+                if (error != null) {
+                  _showSnack(error, _kDanger);
+                  return;
+                }
+                if (!PrinterService.instance.isConnected) {
+                  _showSnack('الطابعة غير متصلة، لم يتم تغيير السعر', _kDanger);
+                  return;
+                }
+                Navigator.pop(ctx, parsed);
               },
               style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
               child: const Text('حفظ', style: TextStyle(color: Colors.white)),
@@ -474,106 +436,52 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
       ),
     );
 
-    if (newPrice != null && mounted) {
-      if (newPrice == op.amount) return;
-      final updated = DataService.instance.updateOperation(op.id, newAmount: newPrice);
-      if (updated == null) {
-        _showSnack('تعذر تحديث الطلب', _kDanger);
-        return;
-      }
+    if (newPrice == null || !mounted) return;
+    Operation? updated;
+    final done = await runDb(context, () async {
+      updated = (await appDb.updateOperation(op.id, newAmount: newPrice))?.toModel();
+    });
+    if (!done || !mounted) return;
+    final saved = updated;
+    if (saved == null) {
+      _showSnack('تعذر تحديث الطلب', _kDanger);
+      return;
+    }
+    var printed = false;
+    try {
+      printed = await StickerPrintHelper.printOperation(context, saved, confirmInDirectMode: false);
+    } catch (_) {}
+    if (!mounted) return;
+    if (printed) {
       _showSnack('تم تحديث السعر برقم تسلسل جديد', _kGreen);
-      StickerPrintHelper.printOperation(context, updated, confirmInDirectMode: false);
+    } else {
+      _showSnack('الملصق القديم ملغي، اطبع الملصق الجديد من «إعادة طباعة»', _kDanger);
     }
   }
 
-  // ─────────────────────────────────────────────────────────
-  // طباعة الملصق (نفس بنية recent_operations_screen)
-  // ─────────────────────────────────────────────────────────
   Future<void> _confirmReprintOperation(Operation op) async {
     await StickerPrintHelper.printOperation(context, op, confirmInDirectMode: true);
   }
 
   Future<void> _confirmUnconfirmOperation(Operation op) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('إلغاء التأكيد', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('هل تريد إلغاء تأكيد الطلب ${op.serial} وإرجاعه إلى "الطلبات الجديدة"؟', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(backgroundColor: _kOrange),
-                  child: const Text('تأكيد الإلغاء', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      DataService.instance.unconfirmOperation(op.id);
-      _showSnack('تم إلغاء تأكيد ${op.serial}', _kOrange);
-    }
+    final ok = await confirmSave(context,
+        title: 'إلغاء التأكيد',
+        message: 'هل تريد إلغاء تأكيد الطلب ${op.serial} وإرجاعه إلى "الطلبات الجديدة"؟',
+        confirmLabel: 'تأكيد الإلغاء',
+        color: _kOrange,
+        action: () => appDb.unconfirmOperation(op.id));
+    if (ok && mounted) _showSnack('تم إلغاء تأكيد ${op.serial}', _kOrange);
   }
 
   Future<void> _confirmDeleteOperation(Operation op) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('حذف الطلب', style: TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-        content: Text('سيتم نقل الطلب ${op.serial} إلى سلة المحذوفات.\nهل تريد المتابعة؟', style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _kDanger,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
-                  child: const Text('حذف', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      DataService.instance.deleteOperation(op.id);
-      _showSnack('تم الحذف', _kDanger);
-    }
+    final name = _data?.customer?.primaryName ?? widget.customerName;
+    final ok = await confirmSave(context,
+        title: 'حذف الطلب',
+        message: 'سيتم نقل الطلب ${op.serial} إلى سلة المحذوفات\nوقد لا تتمكن من استرجاعه بعد تسليم باقي طلبات $name للسائق',
+        confirmLabel: 'حذف',
+        color: _kDanger,
+        action: () => appDb.deleteOperation(op.id));
+    if (ok && mounted) _showSnack('تم الحذف', _kDanger);
   }
 
   void _showOperationOptions(Operation op) {
@@ -643,9 +551,9 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
 
   bool get _shouldShowBanner {
     if (widget.hideScanner) {
-      return DataService.instance.hasUnconfirmedOrders(widget.customerId);
+      return _data!.hasUnconfirmedOrders(widget.customerId);
     } else {
-      return DataService.instance.hasConfirmedOrders(widget.customerId);
+      return _data!.hasConfirmedOrders(widget.customerId);
     }
   }
 
@@ -687,20 +595,29 @@ class _CustomerOperationsScreenState extends State<CustomerOperationsScreen> {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
-          final customer = DataService.instance.getCustomerById(widget.customerId);
+      child: StreamBuilder<CustomerOpsView>(
+        stream: _stream,
+        builder: (context, snap) {
+          final data = snap.data;
+          if (data == null) {
+            return Scaffold(backgroundColor: kScaffoldBg, body: Center(child: snap.hasError ? const Text('تعذر تحميل الطلبات', style: TextStyle(color: _kDanger)) : const CircularProgressIndicator()));
+          }
+          _data = data;
+          if (!_scrolled && _highlightedOpId != null) {
+            _scrolled = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlighted());
+          }
+          final customer = data.customer;
           if (customer == null) return const Scaffold(backgroundColor: kScaffoldBg, body: Center(child: Text('العميل غير موجود')));
 
           final ops = _getVisibleOps();
           ops.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-          final unconfirmedCount = DataService.instance
+          final unconfirmedCount = _data!
               .getOperationsForCustomer(widget.customerId)
               .where((o) => o.status == OperationStatus.unconfirmed)
               .length;
-          final confirmedCount = DataService.instance
+          final confirmedCount = _data!
               .getOperationsForCustomer(widget.customerId)
               .where((o) => o.status == OperationStatus.confirmed)
               .length;
