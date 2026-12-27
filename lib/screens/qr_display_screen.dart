@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/backup_data.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/read_queries.dart';
 import 'scanner_screen.dart';
 
 class QrDisplayScreen extends StatefulWidget {
@@ -18,6 +21,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
   static const Color _gray = Color(0xFF8B949E);
 
   Operation? _scannedOp;
+  String? _scannedName;
 
   String _formatAmount(int amount) {
     final s = amount.toString();
@@ -64,14 +68,22 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     }
   }
 
-  String _displayCustomerName(Operation op) {
-    final current = DataService.instance.getCustomerById(op.customerId);
-    return current?.primaryName ?? op.customerName;
+  String _displayCustomerName(Operation op) => _scannedName ?? op.customerName;
+
+  Future<String?> _lookupSerial(String serial) async {
+    if (await appDb.isLostSerial(serial)) {
+      return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
+    }
+    if (await appDb.isRetiredSerial(serial)) return 'ستيكر محذوف، استبدل بستيكر جديد';
+    if (await appDb.getOperationBySerial(serial) == null) return 'الرقم غير مسجل في التطبيق.';
+    return null;
   }
 
   Future<ScanOutcome> _handleScan(String serial) async {
-    final op = DataService.instance.getOperationBySerial(serial);
+    final op = await appDb.getOperationBySerial(serial);
+    final customer = op == null ? null : await appDb.getCustomerById(op.customerId);
     _scannedOp = op;
+    _scannedName = customer?.primaryName;
     if (op == null) {
       return const ScanOutcome.fail('الرقم غير مسجل في التطبيق.');
     }
@@ -199,6 +211,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     return ScannerScreen(
       title: 'عرض الملصق',
       allowDeleted: true,
+      lookup: _lookupSerial,
       onScan: _handleScan,
       cardBuilder: _buildCard,
     );
