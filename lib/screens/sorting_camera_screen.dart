@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/backup_data.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/read_queries.dart';
 import 'scanner_screen.dart';
 
 class SortingCameraScreen extends StatefulWidget {
@@ -22,7 +26,8 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
 
   String _batchName(int? batchId) {
     const arabic = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة'];
-    final id = batchId ?? 0;
+    if (batchId == null) return 'بدون وجبة';
+    final id = batchId;
     if (id >= 0 && id < arabic.length) return 'الوجبة ${arabic[id]}';
     return 'الوجبة ${id + 1}';
   }
@@ -83,7 +88,8 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     if (!mounted) return;
     final isDelivered = op.status == OperationStatus.delivered;
     final customerName = _scannedCustomer?.primaryName ?? op.customerName;
-    final date = DataService.instance.getStageStartForOperation(op);
+    final date = await appDb.getStageStartForOperation(op);
+    if (!mounted) return;
     final dateStr = date != null ? _formatDate(date) : '—';
     await showDialog(
       context: context,
@@ -133,16 +139,25 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     );
   }
 
+  Future<String?> _lookupSerial(String serial) async {
+    if (await appDb.isLostSerial(serial)) {
+      return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
+    }
+    if (await appDb.isRetiredSerial(serial)) return 'ستيكر محذوف، استبدل بستيكر جديد';
+    if (await appDb.getOperationBySerial(serial) == null) return 'الرقم غير مسجل في التطبيق.';
+    return null;
+  }
+
   Future<ScanOutcome> _handleScan(String serial) async {
-    final op = DataService.instance.getOperationBySerial(serial);
+    final op = await appDb.getOperationBySerial(serial);
     if (op == null) {
       _scannedOperation = null;
       _scannedCustomer = null;
       return const ScanOutcome.fail('الرقم غير مسجل في التطبيق.');
     }
+    final customer = (await appDb.getCustomerById(op.customerId))?.toModel();
     _scannedOperation = op;
-    _scannedCustomer = DataService.instance.getCustomerById(op.customerId);
-
+    _scannedCustomer = customer;
     if (op.status == OperationStatus.unconfirmed) {
       return const ScanOutcome.ok();
     }
@@ -230,6 +245,7 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     return ScannerScreen(
       title: 'بدء الفرز',
       allowDeleted: true,
+      lookup: _lookupSerial,
       onScan: _handleScan,
       cardBuilder: _buildCard,
     );
