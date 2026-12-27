@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
-import '../services/data_service.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
 import '../widgets/animated_list_item.dart';
 import 'add_customer_screen.dart';
 
@@ -21,6 +23,12 @@ class CustomerSelectionScreen extends StatefulWidget {
 class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  late Stream<List<MockCustomer>> _customers = watchCustomers('');
+
+  void _search(String value) => setState(() {
+        _searchQuery = value;
+        _customers = watchCustomers(value);
+      });
 
   @override
   void dispose() {
@@ -34,9 +42,8 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
       MaterialPageRoute(
         builder: (_) => AddCustomerScreen(
           isFullVersion: false,
-          // مؤقت: البيع السريع بعده على DataService
-          isNameTaken: (name) async => DataService.instance.isPrimaryNameTaken(name),
-          onSave: (c) async => DataService.instance.addCustomer(c),
+          isNameTaken: (name) => appDb.isPrimaryNameTaken(name),
+          onSave: addNewCustomer,
         ),
       ),
     );
@@ -77,10 +84,10 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
           ),
           title: const Text('اختيار عميل', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
         ),
-        body: ListenableBuilder(
-          listenable: DataService.instance,
-          builder: (context, _) {
-            final customers = DataService.instance.searchCustomersByRecency(_searchQuery);
+        body: StreamBuilder<List<MockCustomer>>(
+          stream: _customers,
+          builder: (context, snapshot) {
+            final customers = snapshot.data ?? const <MockCustomer>[];
             return Column(
               children: [
                 const SizedBox(height: 10),
@@ -91,14 +98,14 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                     child: TextField(
                       controller: _searchController,
                       style: const TextStyle(color: kTextPrimary, fontSize: 14),
-                      onChanged: (v) => setState(() => _searchQuery = v),
+                      onChanged: _search,
                       decoration: InputDecoration(
                         hintText: 'ابحث عن عميل...',
                         hintStyle: const TextStyle(color: kTextSecondary, fontSize: 13),
                         prefixIcon: const Icon(Icons.search, color: kTextSecondary, size: 20),
                         suffixIcon: _searchQuery.isEmpty ? null : IconButton(
                           icon: const Icon(Icons.close, color: kTextSecondary, size: 16),
-                          onPressed: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                          onPressed: () { _searchController.clear(); _search(''); },
                         ),
                         border: InputBorder.none,
                         contentPadding: const EdgeInsets.symmetric(vertical: 14),
@@ -109,7 +116,11 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                 ),
                 const SizedBox(height: 10),
                 Expanded(
-                  child: customers.isEmpty
+                  child: snapshot.hasError
+                      ? Center(child: Text('تعذرت القراءة: ${snapshot.error}', style: const TextStyle(color: kTextSecondary)))
+                      : !snapshot.hasData
+                      ? const Center(child: CircularProgressIndicator())
+                      : customers.isEmpty
                       ? const Center(child: Text('لا توجد نتائج', style: TextStyle(color: kTextSecondary)))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(10, 0, 10, 100),

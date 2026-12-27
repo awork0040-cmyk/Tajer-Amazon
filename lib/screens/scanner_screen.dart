@@ -47,13 +47,15 @@ class ScannerScreen extends StatefulWidget {
 
   /// السماح للطلبات المحذوفة بالوصول إلى الشاشة المستدعية (الفرز يعرض حالتها).
   final bool allowDeleted;
-
+  /// فحص الرقم من مصدر الشاشة المستدعية: يرجع سبب الرفض أو null.
+  final Future<String?> Function(String serial)? lookup;
   const ScannerScreen({
     Key? key,
     this.title = 'مسح QR',
     this.onScan,
     this.cardBuilder,
     this.allowDeleted = false,
+    this.lookup,
   }) : super(key: key);
 
   @override
@@ -71,6 +73,7 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   bool _isProcessing = false;
   bool _torchOn = false;
+  bool _looking = false;
   bool _permissionChecked = false;
   bool _hasCameraPermission = false;
   bool _permanentlyDenied = false;
@@ -391,6 +394,27 @@ class _ScannerScreenState extends State<ScannerScreen>
     _lastSerial = serial;
     _lastSerialTime = now;
 
+    final lookup = widget.lookup;
+    if (lookup != null) {
+      if (_looking) return;
+      _looking = true;
+      String? reject;
+      try {
+        reject = await lookup(serial);
+      } catch (e) {
+        reject = 'تعذرت القراءة: $e';
+      }
+      _looking = false;
+      if (!mounted) return;
+      if (reject != null) {
+        _handleInvalidScan(message: reject);
+      } else if (widget.onScan == null) {
+        await _handleSuccessfulScan(serial);
+      } else {
+        await _handleScanWithHandler(serial);
+      }
+      return;
+    }
     if (DataService.instance.isRetiredSerial(serial)) {
       _handleInvalidScan(message: 'ستيكر محذوف، استبدل بستيكر جديد');
       return;

@@ -80,3 +80,6 @@ Future<void> saveCustomerEdits(MockCustomer c) => appDb.transaction(() async {
         notes: Value(c.notes),
       ));
     });
+
+Stream<List<MockCustomer>> watchAllCustomers() =>
+    _watch(() async => (await appDb.getCustomers()).map((r) => r.toModel()).toList());

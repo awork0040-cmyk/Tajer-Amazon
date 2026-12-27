@@ -15,7 +15,7 @@ class StickerPrintHelper {
   /// طباعة ستيكر لعملية موجودة.
   /// معاينة: تطلع صورة الستيكر (طباعة أو إلغاء).
   /// مباشر: تطلع نافذة تأكيد عادية إذا confirmInDirectMode = true، وإلا تطبع فوراً.
-  static Future<void> printOperation(
+  static Future<bool> printOperation(
     BuildContext context,
     Operation op, {
     required bool confirmInDirectMode,
@@ -23,7 +23,7 @@ class StickerPrintHelper {
     final printer = PrinterService.instance;
     if (!printer.isConnected) {
       _snack(context, 'الطابعة غير متصلة', Colors.red);
-      return;
+      return false;
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -41,26 +41,27 @@ class StickerPrintHelper {
       isGift: op.isGift,
     );
 
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
 
     if (printMethod == 1) {
       final mono = await printer.renderStickerMonochrome384x240(elements);
       final img = await printer.monoToPreviewImage(mono);
-      if (!context.mounted) return;
+      if (!context.mounted) return false;
       final ok = await _confirmDialog(context, op.serial, image: img);
-      if (ok != true) return;
+      if (ok != true) return false;
     } else if (confirmInDirectMode) {
       final ok = await _confirmDialog(context, op.serial);
-      if (ok != true) return;
+      if (ok != true) return false;
     }
 
     final sent = await printer.printStickerElements(elements, density: density);
-    if (!context.mounted) return;
+    if (!context.mounted) return sent;
     _snack(
       context,
       sent ? 'تمت الطباعة' : 'فشلت الطباعة، تحقق من الطابعة',
       sent ? const Color(0xFF3FB950) : Colors.red,
     );
+    return sent;
   }
 
   static void _snack(BuildContext context, String msg, Color color) {

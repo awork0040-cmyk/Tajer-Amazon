@@ -619,6 +619,8 @@ extension PriceRules on AppDatabase {
         OperationsCompanion(
           serial: Value(serial),
           amount: Value(newAmount),
+          // تغيير السعر يحول الهدية لبيع
+          isGift: Value(newAmount == op.amount && op.isGift),
           customerName: Value(customer?.primaryName ?? op.customerName),
           orderIndex: Value(last.orderIndex + 1),
         ),

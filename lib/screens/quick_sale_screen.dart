@@ -4,6 +4,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
 import '../services/data_service.dart';
+import '../database/customer_store.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/read_queries.dart';
+import '../utils/amount_rule.dart';
 import '../services/printer_service.dart';
 import '../services/template_service.dart';
 import '../services/sticker_size.dart';
@@ -37,12 +42,28 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   bool _showSuggestions = false;
   List<MockCustomer> _suggestions = [];
   MockCustomer? _exactMatchCustomer;
-
+  List<MockCustomer> _customers = [];
+  StreamSubscription<List<MockCustomer>>? _customersSub;
+  bool _saved = false;
   @override
   void initState() {
     super.initState();
     _printerConnected = PrinterService.instance.isConnected;
     PrinterService.instance.addListener(_onPrinterChanged);
+    _customersSub = watchAllCustomers().listen((list) {
+      if (!mounted) return;
+      setState(() {
+        _customers = list;
+        final typed = normalizeArabic(_nameController.text);
+        _exactMatchCustomer = null;
+        for (final c in list) {
+          if (typed.isNotEmpty && normalizeArabic(c.primaryName) == typed) {
+            _exactMatchCustomer = c;
+            break;
+          }
+        }
+      });
+    });
     TemplateService.instance.load();
         if (!PrinterService.instance.isConnected) {
       PrinterService.instance.loadSavedPrinter(autoConnect: true);
@@ -59,23 +80,13 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   @override
   void dispose() {
     PrinterService.instance.removeListener(_onPrinterChanged);
+    _customersSub?.cancel();
     _nameController.dispose();
     _nameFocusNode.dispose();
     super.dispose();
   }
 
-  String _normalizeArabic(String input) {
-    if (input.isEmpty) return '';
-    String s = input.trim();
-    s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '');
-    s = s.replaceAll(RegExp('[إأآا]'), 'ا');
-    s = s.replaceAll('ى', 'ي');
-    s = s.replaceAll('ة', 'ه');
-    s = s.replaceAll('ؤ', 'و');
-    s = s.replaceAll('ئ', 'ي');
-    s = s.replaceAll(RegExp(r'\s+'), ' ');
-    return s.toLowerCase();
-  }
+  
 
   void _onNameChanged(String value) {
     setState(() {
@@ -87,21 +98,21 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
         return;
       }
 
-      final normalizedQuery = _normalizeArabic(trimmed);
+      final normalizedQuery = normalizeArabic(trimmed);
 
       _exactMatchCustomer = null;
-      for (var c in DataService.instance.customers) {
-        if (_normalizeArabic(c.primaryName) == normalizedQuery) {
+      for (var c in _customers) {
+        if (normalizeArabic(c.primaryName) == normalizedQuery) {
           _exactMatchCustomer = c;
           break;
         }
       }
 
-      _suggestions = DataService.instance.customers.where((c) {
-        final normPrimary = _normalizeArabic(c.primaryName);
+      _suggestions = _customers.where((c) {
+        final normPrimary = normalizeArabic(c.primaryName);
         if (normPrimary.startsWith(normalizedQuery)) return true;
         for (var alias in c.aliases) {
-          if (_normalizeArabic(alias).startsWith(normalizedQuery)) return true;
+          if (normalizeArabic(alias).startsWith(normalizedQuery)) return true;
         }
         return false;
       }).toList();
@@ -176,7 +187,8 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       MaterialPageRoute(builder: (_) => const CustomerSelectionScreen()),
     );
     if (result != null && result.id.isNotEmpty) {
-      final found = DataService.instance.getCustomerById(result.id);
+      final found = (await appDb.getCustomerById(result.id))?.toModel();
+      if (!mounted) return;
       if (found != null) {
         _nameController.text = found.primaryName;
         setState(() {
@@ -302,7 +314,28 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       return;
     }
 
+    if (!_isGift) {
+      final error = amountError(int.tryParse(_amount) ?? 0);
+      if (error != null) {
+        _showSnackBar(error, Colors.red);
+        return;
+      }
+    }
     setState(() => _isSaving = true);
+    _saved = false;
+    try {
+      await _saveAndPrint();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isGift = false);
+        _showSnackBar(_saved ? 'تم الحفظ، لكن فشلت الطباعة' : 'تعذر الحفظ: $e', Colors.red);
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _saveAndPrint() async {
 
     final wasGift = _isGift;
     final amountValue = int.tryParse(_amount) ?? 0;
@@ -316,7 +349,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
 
     // وضع المعاينة: نعرض الستيكر قبل الحفظ
     if (printMethod == 1) {
-      final previewSerial = DataService.instance.peekNextSerial();
+      final previewSerial = await appDb.peekNextSerial();
       final previewElements = TemplateService.instance.buildElementsForOperation(
         serial: previewSerial,
         customerName: customer.primaryName,
@@ -341,24 +374,25 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     }
 
     // الحفظ
-    final op = DataService.instance.addOperation(
+    final op = await appDb.addOperation(
       customerId: customer.id,
       amount: amountValue,
       isGift: wasGift,
     );
 
-    setState(() {
-      _amount = '0';
-      _nameController.clear();
-      _exactMatchCustomer = null;
-      _isGift = false;
-      _showSuggestions = false;
-    });
-
     if (op == null) {
-      setState(() => _isSaving = false);
       _showSnackBar('فشل الحفظ', Colors.red);
       return;
+    }
+    _saved = true;
+    if (mounted) {
+      setState(() {
+        _amount = '0';
+        _nameController.clear();
+        _exactMatchCustomer = null;
+        _isGift = false;
+        _showSuggestions = false;
+      });
     }
 
     // الطباعة بالرقم الفعلي
@@ -384,7 +418,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
   ) async {
     final mono = await PrinterService.instance.renderStickerMonochrome384x240(elements);
     final img = await PrinterService.instance.monoToPreviewImage(mono);
-    if (!mounted || img == null) return false;
+    if (!mounted) return false;
 
     return showDialog<bool>(
       context: context,
@@ -508,8 +542,8 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
                             separatorBuilder: (_, __) => const Divider(color: Colors.white12, height: 1, thickness: 0.5),
                             itemBuilder: (context, index) {
                               final customer = _suggestions[index];
-                              final normalizedTyped = _normalizeArabic(_nameController.text);
-                              final isExactPrimaryMatch = _normalizeArabic(customer.primaryName) == normalizedTyped;
+                              final normalizedTyped = normalizeArabic(_nameController.text);
+                              final isExactPrimaryMatch = normalizeArabic(customer.primaryName) == normalizedTyped;
 
                               return InkWell(
                                 onTap: () => _selectSuggestion(customer),

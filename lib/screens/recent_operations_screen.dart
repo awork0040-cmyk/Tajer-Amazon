@@ -3,7 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/order_store.dart';
+import '../database/read_queries.dart';
+import '../services/printer_service.dart';
+import '../utils/amount_rule.dart';
+import '../widgets/db_feedback.dart';
 import '../services/sticker_print_helper.dart';
 import '../widgets/animated_list_item.dart';
 import 'scanner_screen.dart';
@@ -17,6 +23,17 @@ class RecentOperationsScreen extends StatefulWidget {
 class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  late final Stream<List<Operation>> _recent = watchRecentOperations();
+
+  void _onCardTap(Operation op) {
+    if (op.status == OperationStatus.outForDelivery) {
+      _showSnack('الطلب الآن مع السائق ولا يمكن تعديله', Colors.orange);
+    } else if (op.status == OperationStatus.delivered) {
+      _showSnack('الطلب تم توصيله ولا يمكن تعديله', Colors.orange);
+    } else {
+      _showOptionsSheet(op);
+    }
+  }
 
   @override
   void dispose() {
@@ -35,7 +52,7 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
   Future<void> _openScanner() async {
     final serial = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث بآخر الطلبات')),
+      MaterialPageRoute(builder: (_) => ScannerScreen(title: 'بحث بآخر الطلبات', lookup: checkSerial)),
     );
     if (serial != null && serial.isNotEmpty) {
       _searchController.text = serial;
@@ -155,15 +172,26 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
               child: const Text('إلغاء', style: TextStyle(color: kTextSecondary)),
             ),
             ElevatedButton(
-              onPressed: () {
-                final newAmount = int.tryParse(amountController.text.replaceAll(',', '').trim());
-                if (newAmount == null || newAmount < 0) { _showSnack('المبلغ غير صالح', Colors.red); return; }
+              onPressed: () async {
+                final newAmount = int.tryParse(amountController.text.trim());
+                if (newAmount == null) { _showSnack('المبلغ غير صالح', Colors.red); return; }
                 if (newAmount == op.amount) { Navigator.pop(ctx); return; }
+                final error = amountError(newAmount);
+                if (error != null) { _showSnack(error, Colors.red); return; }
+                if (!PrinterService.instance.isConnected) { _showSnack('الطابعة غير متصلة، ما تغير السعر', Colors.red); return; }
                 Navigator.pop(ctx);
-                final updated = DataService.instance.updateOperation(op.id, newAmount: newAmount);
-                if (updated == null) { _showSnack('تعذر تحديث الطلب', Colors.red); return; }
-                _showSnack('تم تحديث السعر برقم تسلسل جديد', Colors.green);
-                StickerPrintHelper.printOperation(context, updated, confirmInDirectMode: false);
+                Operation? updated;
+                final done = await runDb(context, () async {
+                  updated = (await appDb.updateOperation(op.id, newAmount: newAmount))?.toModel();
+                });
+                if (!done || !mounted) return;
+                final saved = updated;
+                if (saved == null) { _showSnack('تعذر تحديث الطلب', Colors.red); return; }
+                var printed = false;
+                try {
+                  printed = await StickerPrintHelper.printOperation(context, saved, confirmInDirectMode: false);
+                } catch (_) {}
+                if (!printed && mounted) _showSnack('الملصق القديم ملغي، اطبع الجديد من إعادة طباعة', Colors.red);
               },
               style: ElevatedButton.styleFrom(backgroundColor: kPrimary),
               child: const Text('حفظ', style: TextStyle(color: Colors.white)),
@@ -195,7 +223,11 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () { Navigator.pop(ctx); DataService.instance.deleteOperation(op.id); _showSnack('تم نقل الطلب لسلة المحذوفات', Colors.red); },
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final done = await runDb(context, () => appDb.deleteOperation(op.id));
+                    if (done && mounted) _showSnack('تم نقل الطلب لسلة المحذوفات', Colors.red);
+                  },
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white, elevation: 0, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                   child: const Text('حذف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 ),
@@ -261,13 +293,13 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
           leading: Center(child: _buildFloatingButton(icon: Icons.arrow_back, onTap: () => Navigator.pop(context))),
           title: const Text('آخر الطلبات', style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
         ),
-        body: ListenableBuilder(
-          listenable: DataService.instance,
-          builder: (context, _) {
-            final ops = DataService.instance.getRecentOperations();
+        body: StreamBuilder<List<Operation>>(
+          stream: _recent,
+          builder: (context, snapshot) {
+            final ops = snapshot.data ?? const <Operation>[];
             final filtered = _searchQuery.isEmpty
                 ? ops
-                : ops.where((o) => DataService.instance.normalizeArabic(o.customerName).contains(DataService.instance.normalizeArabic(_searchQuery)) || o.serial.contains(_searchQuery)).toList();
+                : ops.where((o) => normalizeArabic(o.customerName).contains(normalizeArabic(_searchQuery)) || o.serial.contains(_searchQuery)).toList();
 
             return Column(
               children: [
@@ -338,7 +370,11 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                 ),
                 const SizedBox(height: 10),
                 Expanded(
-                  child: filtered.isEmpty
+                  child: snapshot.hasError
+                      ? Center(child: Text('تعذرت القراءة: ${snapshot.error}', style: const TextStyle(color: kTextSecondary)))
+                      : !snapshot.hasData
+                      ? const Center(child: CircularProgressIndicator())
+                      : filtered.isEmpty
                       ? const Center(child: Text('لا توجد طلبات في آخر 24 ساعة', style: TextStyle(color: kTextSecondary, fontSize: 14)))
                       : ListView.separated(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -352,10 +388,13 @@ class _RecentOperationsScreenState extends State<RecentOperationsScreen> {
                                 color: Colors.transparent,
                                 child: InkWell(
                                   borderRadius: BorderRadius.circular(16),
-                                  onTap: () => _showOptionsSheet(op),
+                                  onTap: () => _onCardTap(op),
                                   child: Container(
                                     padding: const EdgeInsets.all(12),
                                     decoration: _neumorphicDecoration(),
+                                    foregroundDecoration: op.status == OperationStatus.outForDelivery || op.status == OperationStatus.delivered
+                                        ? BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(16))
+                                        : null,
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
