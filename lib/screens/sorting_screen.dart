@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
-import '../services/data_service.dart';
+import '../database/database_gate.dart';
+import '../database/order_rules.dart';
+import '../database/sorting_view.dart';
+import '../widgets/db_feedback.dart';
+import '../widgets/saving_confirm_dialog.dart';
 import '../widgets/animated_list_item.dart';
 import 'sort_distribution_screen.dart';
 import 'sorting_camera_screen.dart';
@@ -18,6 +22,8 @@ class SortingScreen extends StatefulWidget {
 
 class _SortingScreenState extends State<SortingScreen> {
   int _currentBatch = 0;
+  final Stream<SortingView> _view = watchSortingView();
+  SortingView? _data;
   final ScrollController _tabsController = ScrollController();
 
   @override
@@ -25,7 +31,7 @@ class _SortingScreenState extends State<SortingScreen> {
     super.initState();
     // توزيع تلقائي للعملاء الجدد (بدون رف) عند فتح الشاشة
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      DataService.instance.autoAssignUnassigned();
+      if (mounted) runDb(context, appDb.autoAssignUnassigned);
     });
   }
 
@@ -145,199 +151,82 @@ class _SortingScreenState extends State<SortingScreen> {
   }
 
   Future<void> _showFillGapsDialog() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text(
-          'ملء الفراغات',
-          style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
-          textAlign: TextAlign.center,
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'سيتم إعادة ترتيب العملاء لملء الفراغات المتاحة، مع الحرص على إبقاء العملاء السابقين في أماكنهم قدر الإمكان.',
-              style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-              textAlign: TextAlign.center,
+    final ok = await confirmSave(context,
+        title: 'ملء الفراغات',
+        titleSize: 18,
+        cancelLabel: 'إلغاء',
+        message: '',
+        confirmLabel: 'تأكيد',
+        color: kPrimaryDark,
+        body: (_) => const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('سيتم إعادة ترتيب العملاء لملء الفراغات المتاحة، مع الحرص على إبقاء العملاء السابقين في أماكنهم قدر الإمكان.', style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
+                SizedBox(height: 10),
+                Text('العملاء المثبتون (أصحاب الدبابيس) لا يتحركون من أماكنهم.', style: TextStyle(color: kPrimary, fontSize: 12, height: 1.4, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+              ],
             ),
-            SizedBox(height: 10),
-            Text(
-              'العملاء المثبتون (أصحاب الدبابيس) لا يتحركون من أماكنهم.',
-              style: TextStyle(color: kPrimary, fontSize: 12, height: 1.4, fontWeight: FontWeight.bold),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('إلغاء', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimaryDark, elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تأكيد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-    DataService.instance.fillGaps();
-    if (!mounted) return;
-    _showSnack('تم ملء الفراغات', kPrimary);
+        action: () => appDb.fillGaps());
+    if (ok && mounted) _showSnack('تم ملء الفراغات', kPrimary);
   }
 
   Future<void> _showFullReorderDialog() async {
-    bool reorderPinned = false;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setInner) {
-            return AlertDialog(
-              backgroundColor: kSurfaceColor,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-              title: const Text(
-                'إعادة ترتيب كلي',
-                style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center,
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'سيتم إعادة ترتيب جميع العملاء في هذه الدفعة. يُرجى ملاحظة أن العملاء المثبتين (أصحاب الدبابيس) لن يتحركوا من أماكنهم إلا إذا قمت بتحديد الخيار أدناه.',
-                      style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 14),
-                    InkWell(
-                      onTap: () => setInner(() => reorderPinned = !reorderPinned),
+    var reorderPinned = false;
+    final ok = await confirmSave(context,
+        title: 'إعادة ترتيب كلي',
+        titleSize: 18,
+        cancelLabel: 'إلغاء',
+        message: '',
+        confirmLabel: 'تأكيد',
+        color: kPrimaryDark,
+        colorNow: () => reorderPinned ? kDanger : kPrimaryDark,
+        body: (setInner) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('سيتم إعادة ترتيب جميع العملاء في كل الدفعات. يُرجى ملاحظة أن العملاء المثبتين (أصحاب الدبابيس) لن يتحركوا من أماكنهم إلا إذا قمت بتحديد الخيار أدناه.', style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
+                const SizedBox(height: 14),
+                InkWell(
+                  onTap: () => setInner(() => reorderPinned = !reorderPinned),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: reorderPinned ? kDanger.withOpacity(0.12) : Colors.transparent,
                       borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: reorderPinned ? kDanger.withOpacity(0.12) : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: reorderPinned ? kDanger.withOpacity(0.4) : Colors.white.withOpacity(0.1),
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Checkbox(
-                              value: reorderPinned,
-                              activeColor: kDanger,
-                              onChanged: (v) => setInner(() => reorderPinned = v ?? false),
-                            ),
-                            const Expanded(
-                              child: Text(
-                                'إعادة ترتيب العملاء المثبتين أيضاً (أصحاب الدبابيس)',
-                                style: TextStyle(color: kTextPrimary, fontSize: 13, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      border: Border.all(color: reorderPinned ? kDanger.withOpacity(0.4) : Colors.white.withOpacity(0.1), width: 1),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      reorderPinned
-                          ? 'عند التحديد: جميع العملاء يُعاد ترتيبهم بما فيهم المثبتون.'
-                          : 'عند عدم التحديد: العملاء المثبتون يبقون في أماكنهم، والباقي يُعاد ترتيبهم.',
-                      style: TextStyle(
-                        color: reorderPinned ? kDanger : kTextSecondary,
-                        fontSize: 11,
-                        height: 1.4,
-                      ),
+                    child: Row(
+                      children: [
+                        Checkbox(value: reorderPinned, activeColor: kDanger, onChanged: (v) => setInner(() => reorderPinned = v ?? false)),
+                        const Expanded(child: Text('إعادة ترتيب العملاء المثبتين أيضاً (أصحاب الدبابيس)', style: TextStyle(color: kTextPrimary, fontSize: 13, fontWeight: FontWeight.bold))),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-              actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-              actions: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        child: const Text('إلغاء', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: reorderPinned ? kDanger : kPrimaryDark,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        child: const Text('تأكيد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 8),
+                Text(
+                  reorderPinned ? 'عند التحديد: جميع العملاء يُعاد ترتيبهم بما فيهم المثبتون.' : 'عند عدم التحديد: العملاء المثبتون يبقون في أماكنهم، والباقي يُعاد ترتيبهم.',
+                  style: TextStyle(color: reorderPinned ? kDanger : kTextSecondary, fontSize: 11, height: 1.4),
                 ),
               ],
-            );
-          },
-        );
-      },
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    if (reorderPinned) {
-      DataService.instance.reorderFullAll();
-    } else {
-      DataService.instance.reorderFullNonPinned();
-    }
-    if (!mounted) return;
-    _showSnack('تمت إعادة الترتيب', kPrimary);
+            ),
+        action: () => reorderPinned ? appDb.reorderFullAll() : appDb.reorderFullNonPinned());
+    if (ok && mounted) _showSnack('تمت إعادة الترتيب', kPrimary);
   }
 
   void _showSettingsDialog() {
-    int tempShelves = DataService.instance.shelvesPerBatch;
-    SortMethod tempMethod = DataService.instance.sortMethod;
+    int tempShelves = _data!.shelvesPerBatch;
+    SortMethod tempMethod = _data!.sortMethod;
+    var saving = false;
+    var failed = false;
 
     showDialog(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setInner) {
-            return AlertDialog(
+            return PopScope(canPop: !saving, child: AlertDialog(
               backgroundColor: kSurfaceColor,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
               title: const Text(
@@ -401,31 +290,10 @@ class _SortingScreenState extends State<SortingScreen> {
                     _buildRadio(ctx, tempMethod, SortMethod.mostOperations, 'الأكثر بضاعة (عدد الطلبات)', () {
                       setInner(() => tempMethod = SortMethod.mostOperations);
                     }),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: TextButton.icon(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _confirmReset();
-                        },
-                        icon: const Icon(Icons.restart_alt, color: kDanger, size: 18),
-                        label: const Text(
-                          'إعادة ضبط توزيع الرفوف',
-                          style: TextStyle(color: kDanger, fontSize: 13, fontWeight: FontWeight.bold),
-                        ),
-                        style: TextButton.styleFrom(
-                          backgroundColor: kDanger.withOpacity(0.12),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'يمسح كل التوزيع اليدوي والتثبيت ويعيد الترتيب التلقائي.',
-                      style: TextStyle(color: kTextSecondary, fontSize: 11, height: 1.4),
-                    ),
+                    if (failed) ...[
+                      const SizedBox(height: 12),
+                      const Text('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', style: TextStyle(color: Colors.redAccent, fontSize: 13)),
+                    ],
                   ],
                 ),
               ),
@@ -435,7 +303,7 @@ class _SortingScreenState extends State<SortingScreen> {
                   children: [
                     Expanded(
                       child: TextButton(
-                        onPressed: () => Navigator.pop(ctx),
+                        onPressed: saving ? null : () => Navigator.pop(ctx),
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -446,24 +314,40 @@ class _SortingScreenState extends State<SortingScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: () {
-                          DataService.instance.setShelvesPerBatch(tempShelves);
-                          DataService.instance.setSortMethod(tempMethod);
-                          Navigator.pop(ctx);
-                          _showSnack('تم حفظ الإعدادات', kPrimary);
+                        onPressed: saving ? null : () async {
+                          setInner(() {
+                            saving = true;
+                            failed = false;
+                          });
+                          final done = await runDb(ctx, () => appDb.transaction(() async {
+                                await appDb.setShelvesPerBatch(tempShelves);
+                                await appDb.setSortMethod(tempMethod.name);
+                              }));
+                          if (!ctx.mounted) return;
+                          if (done) {
+                            Navigator.pop(ctx);
+                            if (mounted) _showSnack('تم حفظ الإعدادات', kPrimary);
+                          } else {
+                            setInner(() {
+                              saving = false;
+                              failed = true;
+                            });
+                          }
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: kPrimaryDark, elevation: 0,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        child: const Text('حفظ', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                        child: saving
+                            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Text('حفظ', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
                       ),
                     ),
                   ],
                 ),
               ],
-            );
+            ));
           },
         );
       },
@@ -501,59 +385,6 @@ class _SortingScreenState extends State<SortingScreen> {
     );
   }
 
-  Future<void> _confirmReset() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text(
-          'إعادة ضبط التوزيع',
-          style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
-          textAlign: TextAlign.center,
-        ),
-        content: const Text(
-          'سيتم مسح كل التوزيع اليدوي والتثبيت، وإعادة الترتيب التلقائي.\n\nهل تريد المتابعة؟',
-          style: TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('إلغاء', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kDanger, elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('تأكيد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    DataService.instance.resetDistribution();
-    if (!mounted) return;
-    _showSnack('تم إعادة ضبط التوزيع', kDanger);
-  }
-
   void _onLongPressCustomer(MockCustomer customer) {
     showModalBottomSheet(
       context: context,
@@ -581,10 +412,11 @@ class _SortingScreenState extends State<SortingScreen> {
                     style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.normal)),
                   subtitle: const Text('لن يتحرك من مكانه (إلا إذا كُسر التثبيت يدوياً)',
                     style: TextStyle(color: kTextSecondary, fontSize: 11)),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(ctx);
-                    DataService.instance.pinCustomer(customer.id);
-                    _showSnack('تم تثبيت ${customer.primaryName}', kPinGold);
+                    if (await runDb(context, () => appDb.pinCustomer(customer.id)) && mounted) {
+                      _showSnack('تم تثبيت ${customer.primaryName}', kPinGold);
+                    }
                   },
                 )
               else
@@ -594,10 +426,11 @@ class _SortingScreenState extends State<SortingScreen> {
                     style: TextStyle(color: kTextPrimary, fontWeight: FontWeight.normal)),
                   subtitle: const Text('سيصبح قابلاً للتحرك',
                     style: TextStyle(color: kTextSecondary, fontSize: 11)),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(ctx);
-                    DataService.instance.unpinCustomer(customer.id);
-                    _showSnack('تم إزالة التثبيت', kPrimary);
+                    if (await runDb(context, () => appDb.unpinCustomer(customer.id)) && mounted) {
+                      _showSnack('تم إزالة التثبيت', kPrimary);
+                    }
                   },
                 ),
               const SizedBox(height: 12),
@@ -707,13 +540,18 @@ class _SortingScreenState extends State<SortingScreen> {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
-          final allSortingCustomers = DataService.instance.getSortingCustomers();
+      child: StreamBuilder<SortingView>(
+        stream: _view,
+        builder: (context, snap) {
+          final data = snap.data;
+          if (data == null) {
+            return Scaffold(backgroundColor: kScaffoldBg, body: Center(child: snap.hasError ? const Text('تعذر تحميل العملاء', style: TextStyle(color: kDanger)) : const CircularProgressIndicator()));
+          }
+          _data = data;
+          final allSortingCustomers = data.customers;
 
           final batchIds = <int>{};
-          for (final b in DataService.instance.batches) {
+          for (final b in data.batches) {
             batchIds.add(b.id);
           }
           final batchIdsList = batchIds.toList()..sort();
@@ -843,7 +681,7 @@ class _SortingScreenState extends State<SortingScreen> {
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final c = customers[index];
-        final opsCount = DataService.instance.getVisibleOpsCount(c.id);
+        final opsCount = _data!.getVisibleOpsCount(c.id);
         final shelvesText = c.shelfNumbers.isEmpty ? 'بدون رف' : 'رف ${c.shelfNumbers.join('، ')}';
 
         return AnimatedListItem(

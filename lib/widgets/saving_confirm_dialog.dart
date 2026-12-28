@@ -11,6 +11,10 @@ Future<bool> confirmSave(
   required Color color,
   required Future<void> Function() action,
   bool plain = false,
+  String cancelLabel = 'تراجع',
+  double? titleSize,
+  Widget Function(StateSetter setState)? body,
+  Color Function()? colorNow,
 }) async {
   var saving = false;
   var failed = false;
@@ -23,13 +27,17 @@ Future<bool> confirmSave(
       builder: (ctx, setState) => PopScope(
         canPop: !saving,
         child: AlertDialog(
+          scrollable: body != null,
           backgroundColor: kSurfaceColor,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: Text(title, style: TextStyle(color: kTextPrimary, fontSize: plain ? 17 : 16, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+          title: Text(title, style: TextStyle(color: kTextPrimary, fontSize: titleSize ?? (plain ? 17 : 16), fontWeight: FontWeight.bold), textAlign: TextAlign.center),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(message, style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center),
+              if (body == null)
+                Text(message, style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center)
+              else
+                body(setState),
               if (failed) ...[
                 const SizedBox(height: 12),
                 const Text('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', style: TextStyle(color: Colors.redAccent, fontSize: 13), textAlign: TextAlign.center),
@@ -44,7 +52,7 @@ Future<bool> confirmSave(
                   child: TextButton(
                     onPressed: saving ? null : () => Navigator.pop(ctx),
                     style: TextButton.styleFrom(padding: padding, shape: shape),
-                    child: Text('تراجع', style: TextStyle(color: kTextSecondary, fontSize: size)),
+                    child: Text(cancelLabel, style: TextStyle(color: kTextSecondary, fontSize: size)),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -69,8 +77,8 @@ Future<bool> confirmSave(
                             }
                           },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: color,
-                      disabledBackgroundColor: color,
+                      backgroundColor: colorNow?.call() ?? color,
+                      disabledBackgroundColor: colorNow?.call() ?? color,
                       padding: padding,
                       shape: shape,
                       elevation: plain ? null : 0,

@@ -1055,10 +1055,43 @@ extension BatchRules on AppDatabase {
 
 extension DistributionRules on AppDatabase {
   /// أول رف فارغ لكل عميل غير مثبت، بلا رف، وعنده طلبات.
+  /// ترتيب إعطاء الرفوف حسب إعداد الفرز.
+  Future<List<CustomerRow>> _inSortOrder(List<CustomerRow> list) async {
+    final byCount = await getSortMethod() == 'mostOperations';
+    final counts = <String, int>{};
+    if (byCount) {
+      for (final c in list) {
+        counts[c.id] = await getVisibleOpsCount(c.id);
+      }
+    }
+    String key(CustomerRow c) => normalizeArabic(c.primaryName)
+        .replaceAll('پ', 'ب')
+        .replaceAll('چ', 'ج')
+        .replaceAll('گ', 'ك')
+        .replaceAll('ڤ', 'ف');
+    // عربي ثم إنجليزي ثم أرقام وغيرها
+    int lang(String k) {
+      if (RegExp(r'^[\u0621-\u064A\u066E-\u06D3]').hasMatch(k)) return 0;
+      return RegExp(r'^[a-z]').hasMatch(k) ? 1 : 2;
+    }
+
+    return [...list]..sort((a, b) {
+        if (byCount) {
+          final most = counts[b.id]!.compareTo(counts[a.id]!);
+          if (most != 0) return most;
+        }
+        final x = key(a), y = key(b);
+        final group = lang(x).compareTo(lang(y));
+        if (group != 0) return group;
+        final name = x.compareTo(y);
+        return name != 0 ? name : a.orderIndex.compareTo(b.orderIndex);
+      });
+  }
+
   Future<void> autoAssignUnassigned() {
     return transaction(() async {
       final batches = await getBatches();
-      for (final c in await _activeCustomers()) {
+      for (final c in await _inSortOrder(await _activeCustomers())) {
         if (c.shelfNumbers.isNotEmpty || c.isPinned) continue;
         if (await getVisibleOpsCount(c.id) == 0) continue;
         for (final batch in batches) {
