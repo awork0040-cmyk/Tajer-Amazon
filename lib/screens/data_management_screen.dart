@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../services/data_service.dart';
+import 'dart:async';
+import '../database/trash_view.dart';
 import '../services/backup_service.dart';
 import 'trash_screen.dart';
 import 'backup_screen.dart';
@@ -21,6 +22,18 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
   void initState() {
     super.initState();
     _loadLastBackup();
+    _trashSub = watchTrash().listen((d) {
+      if (mounted) setState(() => _trashData = d);
+    });
+  }
+
+  TrashData? _trashData;
+  StreamSubscription<TrashData>? _trashSub;
+
+  @override
+  void dispose() {
+    _trashSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadLastBackup() async {
@@ -113,34 +126,26 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
   }
 
   String _trashSubtitle() {
-    final deletedOps = DataService.instance.getDeletedOperations();
-    final deletedCustomers = DataService.instance.getDeletedCustomers();
-
-    if (deletedOps.isEmpty && deletedCustomers.isEmpty) {
-      return 'لا يوجد عناصر محذوفة';
-    }
-
-    int? minDaysRemaining;
-    for (final op in deletedOps) {
-      if (op.deletedAt != null) {
-        final elapsed = DateTime.now().difference(op.deletedAt!).inDays;
-        final remaining = 30 - elapsed;
-        if (minDaysRemaining == null || remaining < minDaysRemaining) {
-          minDaysRemaining = remaining;
-        }
-      }
-    }
-
-    final count = deletedOps.length;
-    final customersCount = deletedCustomers.length;
-    final parts = <String>[];
-    if (count > 0) parts.add('$count طلب');
-    if (customersCount > 0) parts.add('$customersCount عميل');
-
-    if (minDaysRemaining == null || minDaysRemaining <= 0) {
-      return '${parts.join(' — ')} — قريباً سيُحذف';
-    }
-    return '${parts.join(' — ')} — متبقي $minDaysRemaining يوماً';
+    final d = _trashData;
+    if (d == null) return 'جاري التحميل...';
+    if (d.isEmpty) return 'لا يوجد عناصر محذوفة';
+    final orders = d.singles.length +
+        d.cards.fold<int>(0, (n, c) => n + c.ordersCount);
+    final left = [
+      for (final c in d.customers) c.daysLeft,
+      for (final c in d.cards) c.daysLeft,
+      for (final o in d.singles) o.daysLeft,
+    ].reduce((a, b) => a < b ? a : b);
+    final when = left <= 1
+        ? 'يوجد ما سيُحذف قريباً'
+        : left == 2
+            ? 'أقرب حذف بعد يومين'
+            : 'أقرب حذف بعد $left ${left <= 10 ? 'أيام' : 'يوماً'}';
+    return [
+      if (orders > 0) '$orders طلب',
+      if (d.customers.isNotEmpty) '${d.customers.length} عميل',
+      when,
+    ].join(' — ');
   }
 
   @override
@@ -171,9 +176,8 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
           ),
         ),
         body: SafeArea(
-          child: ListenableBuilder(
-            listenable: DataService.instance,
-            builder: (context, _) {
+          child: Builder(
+            builder: (context) {
               return ListView(
                 padding: const EdgeInsets.all(10),
                 children: [

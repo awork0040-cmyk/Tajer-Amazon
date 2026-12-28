@@ -210,7 +210,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
   Widget build(BuildContext context) {
     return ScannerScreen(
       title: 'عرض الملصق',
-      allowDeleted: true,
+      
       lookup: _lookupSerial,
       onScan: _handleScan,
       cardBuilder: _buildCard,

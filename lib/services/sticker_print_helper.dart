@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
-import 'data_service.dart';
+import '../database/database_gate.dart';
+import '../database/read_queries.dart';
 import 'printer_service.dart';
 import 'template_service.dart';
 import 'sticker_size.dart';
@@ -33,7 +34,7 @@ class StickerPrintHelper {
     await TemplateService.instance.load();
 
     final customerName =
-        DataService.instance.getCustomerById(op.customerId)?.primaryName ?? op.customerName;
+        (await appDb.getCustomerById(op.customerId))?.primaryName ?? op.customerName;
     final elements = TemplateService.instance.buildElementsForOperation(
       serial: op.serial,
       customerName: customerName,

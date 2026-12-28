@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../utils/constants.dart';
-import '../models/operation_model.dart';
-import '../services/data_service.dart';
+
 import '../services/settings_service.dart';
 import '../services/sound_service.dart';
 import '../services/template_service.dart';
@@ -45,17 +44,16 @@ class ScannerScreen extends StatefulWidget {
   /// بطاقة معلومات اختيارية تحت المربع. إذا كانت null لا تظهر بطاقة.
   final ScanCardBuilder? cardBuilder;
 
-  /// السماح للطلبات المحذوفة بالوصول إلى الشاشة المستدعية (الفرز يعرض حالتها).
-  final bool allowDeleted;
+  
   /// فحص الرقم من مصدر الشاشة المستدعية: يرجع سبب الرفض أو null.
-  final Future<String?> Function(String serial)? lookup;
+  final Future<String?> Function(String serial) lookup;
   const ScannerScreen({
     Key? key,
     this.title = 'مسح QR',
     this.onScan,
     this.cardBuilder,
-    this.allowDeleted = false,
-    this.lookup,
+    
+    required this.lookup,
   }) : super(key: key);
 
   @override
@@ -394,44 +392,19 @@ class _ScannerScreenState extends State<ScannerScreen>
     _lastSerial = serial;
     _lastSerialTime = now;
 
-    final lookup = widget.lookup;
-    if (lookup != null) {
-      if (_looking) return;
-      _looking = true;
-      String? reject;
-      try {
-        reject = await lookup(serial);
-      } catch (e) {
-        reject = 'تعذرت القراءة: $e';
-      }
-      _looking = false;
-      if (!mounted) return;
-      if (reject != null) {
-        _handleInvalidScan(message: reject);
-      } else if (widget.onScan == null) {
-        await _handleSuccessfulScan(serial);
-      } else {
-        await _handleScanWithHandler(serial);
-      }
-      return;
+    if (_looking) return;
+    _looking = true;
+    String? reject;
+    try {
+      reject = await widget.lookup(serial);
+    } catch (_) {
+      reject = 'تعذرت القراءة، حاول مرة أخرى.';
     }
-    if (DataService.instance.isRetiredSerial(serial)) {
-      _handleInvalidScan(message: 'ستيكر محذوف، استبدل بستيكر جديد');
-      return;
-    }
-    final op = DataService.instance.getOperationBySerial(serial);
-
-    if (op == null) {
-      _handleInvalidScan(message: 'الرقم غير مسجل في التطبيق.');
-      return;
-    }
-    if (op.status == OperationStatus.deleted && !widget.allowDeleted) {
-      _handleInvalidScan(message: 'هذا الطلب في سلة المحذوفات.');
-      return;
-    }
-
-    // نجاح
-    if (widget.onScan == null) {
+    _looking = false;
+    if (!mounted) return;
+    if (reject != null) {
+      _handleInvalidScan(message: reject);
+    } else if (widget.onScan == null) {
       await _handleSuccessfulScan(serial);
     } else {
       await _handleScanWithHandler(serial);

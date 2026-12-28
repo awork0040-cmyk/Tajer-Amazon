@@ -1,7 +1,7 @@
 import '../utils/store_info.dart';
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../services/data_service.dart';
+
 import '../services/sound_service.dart';
 import 'quick_sale_screen.dart';
 import 'order_management_screen.dart';
@@ -30,9 +30,8 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: DataService.instance,
-      builder: (context, _) {
+    return Builder(
+      builder: (context) {
         return Scaffold(
           backgroundColor: kScaffoldBg,
           appBar: AppBar(

@@ -244,7 +244,7 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
   Widget build(BuildContext context) {
     return ScannerScreen(
       title: 'بدء الفرز',
-      allowDeleted: true,
+      
       lookup: _lookupSerial,
       onScan: _handleScan,
       cardBuilder: _buildCard,
