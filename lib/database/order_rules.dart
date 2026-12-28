@@ -978,6 +978,13 @@ extension BatchRules on AppDatabase {
         ..orderBy([(b) => OrderingTerm.asc(b.id)]))
       .get();
 
+  /// لازم تبقى وجبة وحدة على الأقل، وإلا ماكو رفوف للتوزيع.
+  Future<void> ensureFirstBatch() {
+    return transaction(() async {
+      if ((await getBatches()).isEmpty) await addBatch(name: 'الوجبة الأولى');
+    });
+  }
+
   Future<SortBatchRow?> addBatch({String? name}) {
     return transaction(() async {
       final list = await getBatches();

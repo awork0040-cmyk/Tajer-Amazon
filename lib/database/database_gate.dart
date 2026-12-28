@@ -47,6 +47,7 @@ class _DatabaseGateState extends State<DatabaseGate>
       await appDb
           .autoPurge(DateTime.now())
           .timeout(const Duration(seconds: 30));
+      await appDb.ensureFirstBatch().timeout(const Duration(seconds: 30));
       if (mounted) setState(() => _ready = true);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
