@@ -168,3 +168,14 @@
 - تحذير: ملفات انمسحت بدون سبب معروف أكثر من مرة. قبل كل s افحص git status. وللمقارنة: git diff --name-status --diff-filter=D origin/main
 - تحذير: كان بسجل الأوامر أمر مسح للمفتاح: لا تشغل أوامر قديمة من السجل
 - 3 أماكن تستدعي CustomerOperationsScreen، اثنان يمرران batchKey والثالث بدون
+
+## منقول من HANDOFF_DATABASE.md (ما زال نافع)
+- بدون حقول جديدة حالياً (مؤجلة: سائق، أجور توصيل، مبلغ واصل، سبب إلغاء، كلفة)
+- الإصدارات: drift و drift_dev 2.36.0، build_runner 2.17.2، sqlite3 3.5.2. انحذف sqlite3_flutter_libs
+- إذا ضاع $HOME/tajer_dbtest: pubspec بيه drift 2.36.0 و sqlite3 3.5.2 و hooks: user_defines: sqlite3: source: system، ومعه نسخ lib/database و lib/models/operation_model.dart و bin/check_*.dart (الفحوصات نفسها تنكتب من جديد)
+- نقطة الرجوع قبل تحديث الأدوات: 1bea212
+- الرجوع للأصلية (بعد s و git push okay): git switch main && flutter pub get
+- قواعد أساسية: كل عملية متعددة الخطوات داخل transaction. المحذوف يستثنى من أي قراءة أو مجموع. رقم الملصق ما يتكرر أبداً
+- استرجاع عميل رفه انأخذ: يأخذ أول رف فارغ. سد الفراغات: العميل يبقى بنفس عدد رفوفه
+- ما انتقل عمداً: تغيير العميل لطلب (ماكو شاشة) و updateOperationStatus (غير مستعملة)
+- Drive لاحقاً: لا يستبدل الملف مباشرة: ملف جديد ثم تحقق ثم إبقاء السابق
