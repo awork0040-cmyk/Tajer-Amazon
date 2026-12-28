@@ -1,3 +1,4 @@
+import '../utils/store_info.dart';
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../services/data_service.dart';
@@ -39,7 +40,7 @@ class HomeScreen extends StatelessWidget {
             elevation: 0,
             centerTitle: true,
             title: Text(
-              DataService.instance.getStoreName(),
+              kStoreName,
               style: const TextStyle(
                 color: kTextPrimary,
                 fontWeight: FontWeight.bold,

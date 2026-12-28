@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/customer_model.dart';
 import '../models/operation_model.dart';
-import '../services/data_service.dart';
+import '../database/database_gate.dart';
+import '../database/settings_queries.dart';
+import '../utils/store_info.dart';
 import '../utils/constants.dart';
 
 class DeliveryReceiptScreen extends StatelessWidget {
@@ -36,10 +38,9 @@ class DeliveryReceiptScreen extends StatelessWidget {
     return '$y/$m/$d';
   }
 
-  String _buildWhatsAppMessage() {
-    final storeName = DataService.instance.getStoreName();
-    final template = DataService.instance.getWhatsAppTemplate();
-    final firstSerial = operations.isNotEmpty ? operations.first.serial : '';
+  Future<String> _buildWhatsAppMessage() async {
+    final template = await appDb.getWhatsAppTemplate();
+    final format = await appDb.getWhatsAppOpsList();final firstSerial = operations.isNotEmpty ? operations.first.serial : '';
     final today = DateTime.now();
     final dateStr =
         '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
@@ -49,20 +50,22 @@ class DeliveryReceiptScreen extends StatelessWidget {
     msg = msg.replaceAll('[المبلغ]', _formatNumber(totalAmount));
     msg = msg.replaceAll('[عدد الطلبات]', '${operations.length}');
     msg = msg.replaceAll('[التاريخ]', dateStr);
-    msg = msg.replaceAll('[اسم المتجر]', storeName);
+    msg = msg.replaceAll('[اسم المتجر]', kStoreName);
     msg = msg.replaceAll('[رقم التسلسل]', firstSerial);
-    return msg;
+    return msg +
+        opsText(format, [for (final o in operations) o.serial],
+            [for (final o in operations) o.amount]);
   }
 
   Future<void> _sendToWhatsApp(BuildContext context) async {
-    String rawPhone = (customer.primaryPhone ?? '').replaceAll(RegExp(r'[^0-9+]'), '');
+    String rawPhone = englishDigits(customer.primaryPhone ?? '').replaceAll(RegExp(r'[^0-9+]'), '');
     if (rawPhone.startsWith('07') && rawPhone.length == 11) {
       rawPhone = '964${rawPhone.substring(1)}';
     } else if (rawPhone.startsWith('+')) {
       rawPhone = rawPhone.substring(1);
     }
 
-    final encodedText = Uri.encodeComponent(_buildWhatsAppMessage());
+    final encodedText = Uri.encodeComponent(await _buildWhatsAppMessage());
     final uri = rawPhone.isNotEmpty
         ? Uri.parse('https://wa.me/$rawPhone?text=$encodedText')
         : Uri.parse('https://wa.me/?text=$encodedText');

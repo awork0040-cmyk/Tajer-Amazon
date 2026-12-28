@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../services/data_service.dart';
+import '../database/database_gate.dart';
+import '../database/settings_queries.dart';
+import '../utils/store_info.dart';
 
 class WhatsAppMessagesScreen extends StatefulWidget {
   const WhatsAppMessagesScreen({Key? key}) : super(key: key);
@@ -10,12 +12,7 @@ class WhatsAppMessagesScreen extends StatefulWidget {
 }
 
 class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
-  static const String _defaultTemplate =
-      'مرحباً [اسم العميل]،\n'
-      'شكراً لطلبك من [اسم المتجر].\n'
-      'المبلغ الإجمالي: [المبلغ] د.ع.\n'
-      'عدد الطلبات: [عدد الطلبات].\n'
-      'التاريخ: [التاريخ].';
+  static const String _defaultTemplate = defaultWhatsAppTemplate;
 
   static const List<String> _variables = [
     '[اسم العميل]',
@@ -30,12 +27,14 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
   bool _showOpsList = false;
   int _opsFormat = 0; // 0 = تسلسل+سعر، 1 = سعر فقط
   bool _isSaving = false;
+  bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: DataService.instance.getWhatsAppTemplate());
+    _controller = TextEditingController();
     _controller.addListener(_onTextChanged);
+    _load();
   }
 
   @override
@@ -43,6 +42,18 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _load() async {
+    final text = await appDb.getWhatsAppTemplate();
+    final list = await appDb.getWhatsAppOpsList();
+    if (!mounted) return;
+    _controller.text = text;
+    setState(() {
+      _showOpsList = list > 0;
+      _opsFormat = list == 2 ? 1 : 0;
+      _loaded = true;
+    });
   }
 
   void _onTextChanged() {
@@ -132,7 +143,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
 
   /// يبني نص المعاينة بقيم وهمية.
   String _buildPreviewText() {
-    final storeName = DataService.instance.getStoreName();
+    const storeName = kStoreName;
     final now = DateTime.now();
     final dateStr =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
@@ -146,13 +157,9 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     preview = preview.replaceAll('[رقم التسلسل]', 'TA1-1051');
 
     if (_showOpsList) {
-      final opsHeader = _opsFormat == 0 ? '\n\nالطلبات:' : '\n\nالمبالغ:';
-      final opsLines = _opsFormat == 0
-          ? 'TA1-1051 — 25,000 د.ع\nTA1-1052 — 15,000 د.ع\nTA1-1053 — 10,000 د.ع'
-          : '25,000 د.ع\n15,000 د.ع\n10,000 د.ع';
-      preview = '$preview$opsHeader\n$opsLines';
+      preview += opsText(_opsFormat + 1, ['TA1-1051', 'TA1-1052', 'TA1-1053'],
+          [25000, 15000, 10000]);
     }
-
     return preview;
   }
 
@@ -214,16 +221,25 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
   }
 
   Future<void> _onSave() async {
-    if (_isSaving) return;
+    if (_isSaving || !_loaded) return;
     final text = _controller.text.trim();
     if (text.isEmpty) {
       _showSnack('لا يمكن حفظ قالب فارغ', const Color(0xFFE53935));
       return;
     }
     setState(() => _isSaving = true);
-    await Future.delayed(const Duration(milliseconds: 200));
+    try {
+      await appDb.transaction(() async {
+        await appDb.setWhatsAppTemplate(text);
+        await appDb.setWhatsAppOpsList(_showOpsList ? _opsFormat + 1 : 0);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      _showSnack('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', const Color(0xFFE53935));
+      return;
+    }
     if (!mounted) return;
-    DataService.instance.setWhatsAppTemplate(text);
     setState(() => _isSaving = false);
     if (!mounted) return;
     _showSnack('تم حفظ القالب', const Color(0xFF3FB950));

@@ -1,9 +1,9 @@
+import '../utils/store_info.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
 import '../models/customer_model.dart';
-import '../services/data_service.dart';
 import '../database/customer_store.dart';
 import '../database/database_gate.dart';
 import '../database/order_rules.dart';
@@ -340,7 +340,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     final wasGift = _isGift;
     final amountValue = int.tryParse(_amount) ?? 0;
     final customer = _exactMatchCustomer!;
-    final storeName = DataService.instance.getStoreName();
+    final storeName = kStoreName;
 
     final prefs = await SharedPreferences.getInstance();
     final density = (prefs.getDouble('printer_density') ?? 8.0).clamp(1.0, 15.0).toInt();

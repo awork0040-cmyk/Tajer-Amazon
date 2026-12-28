@@ -1,3 +1,4 @@
+import '../utils/store_info.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -37,7 +38,7 @@ class StickerPrintHelper {
       serial: op.serial,
       customerName: customerName,
       amount: op.amount,
-      storeName: DataService.instance.getStoreName(),
+      storeName: kStoreName,
       isGift: op.isGift,
     );
 
