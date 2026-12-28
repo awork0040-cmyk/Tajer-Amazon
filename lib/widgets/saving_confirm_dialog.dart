@@ -11,6 +11,8 @@ Future<bool> confirmSave(
   required Color color,
   required Future<void> Function() action,
   bool plain = false,
+  int lockSeconds = 0,
+  Future<bool> Function()? check,
   String cancelLabel = 'تراجع',
   double? titleSize,
   Widget Function(StateSetter setState)? body,
@@ -18,6 +20,7 @@ Future<bool> confirmSave(
 }) async {
   var saving = false;
   var failed = false;
+  var locked = lockSeconds > 0;
   final padding = plain ? null : const EdgeInsets.symmetric(vertical: 14);
   final shape = plain ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
   final size = plain ? null : 15.0;
@@ -38,6 +41,15 @@ Future<bool> confirmSave(
                 Text(message, style: const TextStyle(color: kTextSecondary, fontSize: 14, height: 1.5), textAlign: TextAlign.center)
               else
                 body(setState),
+              if (lockSeconds > 0) ...[
+                const SizedBox(height: 12),
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.0, end: 1.0),
+                  duration: Duration(seconds: lockSeconds),
+                  onEnd: () => setState(() => locked = false),
+                  builder: (_, v, __) => LinearProgressIndicator(value: v),
+                ),
+              ],
               if (failed) ...[
                 const SizedBox(height: 12),
                 const Text('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', style: TextStyle(color: Colors.redAccent, fontSize: 13), textAlign: TextAlign.center),
@@ -58,13 +70,25 @@ Future<bool> confirmSave(
                 const SizedBox(width: 10),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: saving
+                    onPressed: saving || locked
                         ? null
                         : () async {
                             setState(() {
                               saving = true;
                               failed = false;
                             });
+                            if (check != null) {
+                              var pass = false;
+                              final ran = await runDb(ctx, () async => pass = await check());
+                              if (!ctx.mounted) return;
+                              if (!ran || !pass) {
+                                setState(() {
+                                  saving = false;
+                                  failed = !ran;
+                                });
+                                return;
+                              }
+                            }
                             final done = await runDb(ctx, action);
                             if (!ctx.mounted) return;
                             if (done) {
@@ -78,7 +102,7 @@ Future<bool> confirmSave(
                           },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: colorNow?.call() ?? color,
-                      disabledBackgroundColor: colorNow?.call() ?? color,
+                      disabledBackgroundColor: locked ? Colors.white12 : colorNow?.call() ?? color,
                       padding: padding,
                       shape: shape,
                       elevation: plain ? null : 0,
