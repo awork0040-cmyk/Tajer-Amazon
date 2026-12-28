@@ -6,9 +6,9 @@ Future<bool> runDb(BuildContext context, Future<void> Function() action) async {
   try {
     await action();
     return true;
-  } catch (e) {
+  } catch (_) {
     messenger.showSnackBar(SnackBar(
-      content: Text('تعذر الحفظ: $e'),
+      content: Text('لم يتم الحفظ، يرجى المحاولة مرة أخرى.'),
       backgroundColor: Colors.red,
     ));
     return false;
