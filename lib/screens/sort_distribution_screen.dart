@@ -1,7 +1,13 @@
 
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../services/data_service.dart';
+import 'dart:async';
+import '../database/app_database.dart';
+import '../database/database_gate.dart';
+import '../database/distribution_view.dart';
+import '../database/order_rules.dart';
+import '../widgets/db_feedback.dart';
+import '../widgets/saving_confirm_dialog.dart';
 
 const Color kOrange = Color(0xFFF0883E);
 const Color kDanger = Color(0xFFE53935);
@@ -27,18 +33,35 @@ class _SortDistributionScreenState
     extends State<SortDistributionScreen> {
   int? _selectedBatchId;
   final Set<int> _selectedShelves = {};
+  DistributionView? _view;
+  StreamSubscription<DistributionView>? _sub;
+  int? _originalBatch;
+  List<int> _originalShelves = [];
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    _sub = watchDistributionView(widget.customerId).listen((v) {
+      if (!mounted) return;
+      setState(() {
+        final first = _view == null;
+        _view = v;
+        final c = v.customer;
+        if (first && c != null) {
+          _originalBatch = c.assignedBatch;
+          _originalShelves = List<int>.from(c.shelfNumbers);
+          _selectedBatchId = c.assignedBatch ?? widget.initialBatchId;
+          _selectedShelves.addAll(c.shelfNumbers);
+        }
+      });
+    });
+  }
 
-    final customer =
-        DataService.instance.getCustomerById(widget.customerId);
-
-    if (customer != null) {
-      _selectedBatchId = customer.assignedBatch ?? widget.initialBatchId;
-      _selectedShelves.addAll(customer.shelfNumbers);
-    }
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
   }
 
   BoxDecoration _neumorphicDecoration({
@@ -78,33 +101,14 @@ class _SortDistributionScreenState
     );
   }
 
-  BatchModel? _getSelectedBatch() {
-    if (_selectedBatchId == null) return null;
-
-    for (final b in DataService.instance.batches) {
+  SortBatchRow? _getSelectedBatch() {
+    for (final b in _view?.batches ?? <SortBatchRow>[]) {
       if (b.id == _selectedBatchId) return b;
     }
-
     return null;
   }
 
-  String _batchLabel(BatchModel batch) {
-    if (batch.name.isNotEmpty) return batch.name;
-
-    const arabic = [
-      'الأولى',
-      'الثانية',
-      'الثالثة',
-      'الرابعة',
-      'الخامسة'
-    ];
-
-    if (batch.id >= 0 && batch.id < arabic.length) {
-      return 'الوجبة ${arabic[batch.id]}';
-    }
-
-    return 'الوجبة ${batch.id + 1}';
-  }
+  String _batchLabel(SortBatchRow batch) => batch.name;
 
   Future<void> _openBatchesSheet() async {
     await showModalBottomSheet(
@@ -150,7 +154,7 @@ class _SortDistributionScreenState
                     child: ListView(
                       shrinkWrap: true,
                       children: [
-                        ...DataService.instance.batches.map((b) {
+                        ..._view!.batches.map((b) {
                           final isSelected =
                               b.id == _selectedBatchId;
 
@@ -189,18 +193,22 @@ class _SortDistributionScreenState
                               ),
                             ),
                             onTap: () {
-                              setState(() {
-                                _selectedBatchId = b.id;
-                                _selectedShelves.clear();
-                              });
+                              if (b.id != _selectedBatchId) {
+                                setState(() {
+                                  _selectedBatchId = b.id;
+                                  _selectedShelves.clear();
+                                  if (b.id == _originalBatch) {
+                                    _selectedShelves.addAll(_originalShelves);
+                                  }
+                                });
+                              }
 
                               Navigator.pop(ctx);
                             },
                           );
                         }),
                         const Divider(color: Colors.white10),
-                        if (DataService.instance.batches.length >=
-                            DataService.instance.maxBatches)
+                        if (_view!.batches.length >= 5)
                           const ListTile(
                             leading: Icon(
                               Icons.block,
@@ -227,9 +235,13 @@ class _SortDistributionScreenState
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            onTap: () {
-                              final newBatch =
-                                  DataService.instance.addBatch();
+                            onTap: () async {
+                              SortBatchRow? created;
+                              final ok = await runDb(ctx, () async {
+                                created = await appDb.addBatch();
+                              });
+                              if (!ok || !ctx.mounted) return;
+                              final newBatch = created;
 
                               if (newBatch == null) {
                                 Navigator.pop(ctx);
@@ -273,11 +285,9 @@ class _SortDistributionScreenState
       return;
     }
 
-    final myName =
-        DataService.instance.getCustomerById(widget.customerId)
-                ?.primaryName ??
-            '';
-
+    final myName = _view?.customer?.primaryName ?? '';
+    final occupied = await appDb.getOccupiedShelves(batch.id);
+    if (!mounted) return;
     await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -285,8 +295,7 @@ class _SortDistributionScreenState
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setInner) {
-            final occupied =
-                DataService.instance.getOccupiedShelves(batch.id);
+            
 
             return Container(
               decoration: const BoxDecoration(
@@ -533,111 +542,82 @@ class _SortDistributionScreenState
     );
   }
 
-  void _onSave() {
-    final customer =
-        DataService.instance.getCustomerById(widget.customerId);
-
-    if (customer == null) return;
-
-    if (_selectedBatchId == null) {
-      if (_selectedShelves.isEmpty) {
-        for (final s in List<int>.from(customer.shelfNumbers)) {
-          DataService.instance.removeShelf(widget.customerId, s);
-        }
-
-        _showSnack('تم مسح التعيينات', kPrimary);
-        Navigator.pop(context);
-        return;
-      }
-
+  Future<void> _onSave() async {
+    final customer = _view?.customer;
+    if (customer == null || _saving) return;
+    final batchId = _selectedBatchId;
+    if (batchId == null) {
       _showSnack('اختر وجبة أولاً', kDanger);
       return;
     }
-
-    // التحقق من تغيير الوجبة
-    final isChangingBatch =
-        customer.assignedBatch != _selectedBatchId;
-
-    // نقل لوجبة ثانية بدون اختيار رف: أول رف فارغ بالوجبة الجديدة تلقائياً،
-    // وإذا كانت الوجبة ممتلئة يُرفض الحفظ ويبقى العميل بمكانه.
-    int? autoShelf;
-    if (isChangingBatch && _selectedShelves.isEmpty) {
-      autoShelf =
-          DataService.instance.getFirstFreeShelf(_selectedBatchId!);
-
-      if (autoShelf == null) {
-        final full = _getSelectedBatch();
-        _showSnack(
-          '${full != null ? _batchLabel(full) : 'الوجبة المختارة'} ممتلئة، اختر وجبة أخرى',
-          kDanger,
-        );
-        return;
-      }
-    }
-
-    final oldShelves = List<int>.from(customer.shelfNumbers);
-
-    // عند تغيير الوجبة نحذف جميع رفوف الوجبة القديمة
-    // وعند البقاء في نفس الوجبة نحذف الرفوف الملغاة فقط
-    for (final s in oldShelves) {
-      if (isChangingBatch || !_selectedShelves.contains(s)) {
-        DataService.instance.removeShelf(widget.customerId, s);
-      }
-    }
-
-    final displaced = <String>[];
-
-    final shelvesToAssign = autoShelf != null
-        ? <int>[autoShelf]
-        : (_selectedShelves.toList()..sort());
-
-    for (final s in shelvesToAssign) {
-      final names = DataService.instance.assignShelf(
-        widget.customerId,
-        _selectedBatchId!,
-        s,
+    final shelves = _selectedShelves.toList()..sort();
+    if (shelves.isEmpty && customer.assignedBatch == batchId) {
+      final ok = await confirmSave(
+        context,
+        title: 'إزالة من الرفوف',
+        message: 'لم يتم اختيار أي رف. هل تريد إزالة (${customer.primaryName}) من الرفوف؟',
+        confirmLabel: 'إزالة',
+        color: kDanger,
+        action: () async {
+          await appDb.saveDistribution(customer.id, batchId, const []);
+        },
       );
-
-      for (final n in names) {
-        if (!displaced.contains(n)) displaced.add(n);
-      }
+      if (!ok || !mounted) return;
+      _showSnack('تمت إزالة العميل من الرفوف.', kPrimary);
+      Navigator.pop(context);
+      return;
     }
-
-    // العملاء الذين أُزيحت رفوفهم: يأخذون فوراً أول رف فارغ بنفس الوجبة،
-    // ثم بأول وجبة فيها مكان، وإلا يبقون بلا رف مع إشعار.
-    final reseatNotes = <String>[];
-    for (final id in DataService.instance.takeDisplacedCustomerIds()) {
-      final note = DataService.instance.reseatCustomer(
-        id,
-        preferredBatchId: _selectedBatchId!,
-      );
-      if (note != null) reseatNotes.add(note);
+    setState(() => _saving = true);
+    SaveResult result;
+    try {
+      result = await appDb.saveDistribution(customer.id, batchId, shelves);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _showSnack('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', kDanger);
+      return;
     }
-
-    if (displaced.isNotEmpty) {
-      final movedText =
-          reseatNotes.isNotEmpty ? ' — ${reseatNotes.join('، ')}' : '';
-      _showSnack(
-        'تم الحفظ — تمت إزاحة: ${displaced.join('، ')}$movedText',
-        kOrange,
+    if (!mounted) return;
+    final batch = _getSelectedBatch();
+    if (result.full) {
+      setState(() => _saving = false);
+      _showSnack('${batch?.name ?? 'الوجبة المختارة'} ممتلئة، اختر وجبة أخرى', kDanger);
+      return;
+    }
+    if (result.moves.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            scrollable: true,
+            backgroundColor: kSurfaceColor,
+            title: const Text('انقل أغراض العملاء التالية:',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kTextPrimary, fontSize: 16)),
+            content: Text(result.moves.join('\n\n'),
+                style: const TextStyle(color: kTextPrimary, fontSize: 14, height: 1.5)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('تم', style: TextStyle(color: kPrimary)),
+              ),
+            ],
+          ),
+        ),
       );
-    } else if (autoShelf != null) {
-      final target = _getSelectedBatch();
-      _showSnack(
-        'تم النقل إلى ${target != null ? _batchLabel(target) : 'الوجبة'} — رف $autoShelf',
-        kPrimary,
-      );
+      if (!mounted) return;
+    } else if (result.autoShelf != null) {
+      _showSnack('تم النقل إلى ${batch?.name ?? 'الوجبة'} — رف ${result.autoShelf}', kPrimary);
     } else {
       _showSnack('تم الحفظ', kPrimary);
     }
-
     Navigator.pop(context);
   }
 
-  // بطاقة معلومات العميل
   Widget _buildCustomerCard(dynamic customer) {
-    final operations =
-        DataService.instance.getVisibleOpsCount(customer.id);
+    final operations = _view!.opsCount;
 
     return Container(
       width: double.infinity,
@@ -746,7 +726,7 @@ class _SortDistributionScreenState
   }
 
   // بطاقة اختيار الوجبة
-  Widget _buildBatchCard(BatchModel? batch) {
+  Widget _buildBatchCard(SortBatchRow? batch) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -959,16 +939,18 @@ class _SortDistributionScreenState
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
+    return PopScope(canPop: !_saving, child: Directionality(
       textDirection: TextDirection.rtl,
-      child: ListenableBuilder(
-        listenable: DataService.instance,
-        builder: (context, _) {
-          final customer =
-              DataService.instance.getCustomerById(widget.customerId);
-
+      child: Builder(
+        builder: (context) {
+          if (_view == null) {
+            return const Scaffold(
+              backgroundColor: kScaffoldBg,
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final customer = _view!.customer;
           final batch = _getSelectedBatch();
-
           return Scaffold(
             backgroundColor: kScaffoldBg,
             appBar: AppBar(
@@ -979,7 +961,7 @@ class _SortDistributionScreenState
               leadingWidth: 65,
               leading: Center(
                 child: InkWell(
-                  onTap: () => Navigator.pop(context),
+                  onTap: _saving ? null : () => Navigator.pop(context),
                   borderRadius: BorderRadius.circular(50),
                   child: Container(
                     width: 44,
@@ -1064,8 +1046,7 @@ class _SortDistributionScreenState
                                 child: SizedBox(
                                   height: 52,
                                   child: OutlinedButton(
-                                    onPressed: () =>
-                                        Navigator.pop(context),
+                                    onPressed: _saving ? null : () => Navigator.pop(context),
                                     style: OutlinedButton.styleFrom(
                                       side: BorderSide(
                                         color: Colors.white
@@ -1091,12 +1072,10 @@ class _SortDistributionScreenState
                                 child: SizedBox(
                                   height: 52,
                                   child: ElevatedButton.icon(
-                                    onPressed: _onSave,
-                                    icon: const Icon(
-                                      Icons.check_circle_outline,
-                                      size: 19,
-                                      color: Colors.white,
-                                    ),
+                                    onPressed: _saving ? null : _onSave,
+                                    icon: _saving
+                                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                        : const Icon(Icons.check_circle_outline, size: 19, color: Colors.white),
                                     label: const Text(
                                       'حفظ التوزيع',
                                       style: TextStyle(
@@ -1122,9 +1101,4 @@ class _SortDistributionScreenState
                       ],
                     ),
                   ),
-          );
-        },
-      ),
-    );
-  }
-}
+          ); }, ), ), ); } }

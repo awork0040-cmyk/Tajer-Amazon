@@ -992,7 +992,10 @@ extension BatchRules on AppDatabase {
       final id = list.isEmpty ? 0 : list.last.id + 1;
       return into(sortBatches).insertReturning(SortBatchesCompanion(
         id: Value(id),
-        name: Value(name ?? 'الوجبة ${id + 1}'),
+        name: Value(name ??
+            (id < 5
+                ? 'الوجبة ${const ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة'][id]}'
+                : 'الوجبة ${id + 1}')),
         shelvesCount: Value(await getShelvesPerBatch()),
         createdAt: Value(DateTime.now()),
       ));
