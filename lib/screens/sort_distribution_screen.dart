@@ -593,15 +593,27 @@ class _SortDistributionScreenState
           child: AlertDialog(
             scrollable: true,
             backgroundColor: kSurfaceColor,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
             title: const Text('انقل أغراض العملاء التالية:',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: kTextPrimary, fontSize: 16)),
             content: Text(result.moves.join('\n\n'),
                 style: const TextStyle(color: kTextPrimary, fontSize: 14, height: 1.5)),
+            actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('تم', style: TextStyle(color: kPrimary)),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimary,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('تم',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                ),
               ),
             ],
           ),

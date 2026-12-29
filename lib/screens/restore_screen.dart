@@ -155,7 +155,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
       await _showMessage('لم تتم الاستعادة', 'بياناتك لم تتغير، يرجى المحاولة مرة أخرى.');
       return;
     }
-    await _showMessage('تمت الاستعادة', 'يمكنك التراجع من «قبل آخر استعادة».');
+    await _showMessage('تمت الاستعادة', 'يمكنك التراجع من خيار «التراجع عن آخر استعادة».');
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -428,18 +428,18 @@ class _RestoreScreenState extends State<RestoreScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _red.withOpacity(0.12),
+        color: kPrimary.withOpacity(0.10),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _red.withOpacity(0.35), width: 1),
+        border: Border.all(color: kPrimary.withOpacity(0.25), width: 1),
       ),
       child: const Row(
         children: [
-          Icon(Icons.warning_amber_rounded, color: _red, size: 22),
+          Icon(Icons.info_outline, color: kPrimary, size: 22),
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'الاستعادة استبدال كلي. تُحفظ نسخة «قبل آخر استعادة» تلقائياً قبل التنفيذ.',
-              style: TextStyle(color: _red, fontSize: 12, height: 1.5, fontWeight: FontWeight.bold),
+              'عند الاستعادة تحلّ بيانات النسخة مكان بياناتك الحالية. سترى أولاً ما الذي سيتغير، ويمكنك التراجع بعدها.',
+              style: TextStyle(color: kTextPrimary, fontSize: 12, height: 1.6),
             ),
           ),
         ],
@@ -461,7 +461,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
   Widget _buildBackupsList() {
     final items = <(String, File)>[
       if (_backup != null) ('النسخة الاحتياطية', _backup!),
-      if (_safety != null) ('قبل آخر استعادة', _safety!),
+      if (_safety != null) ('التراجع عن آخر استعادة', _safety!),
     ];
     if (items.isEmpty) {
       return const Padding(
@@ -485,14 +485,18 @@ class _RestoreScreenState extends State<RestoreScreen> {
                       children: [
                         Text(title, style: const TextStyle(color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 3),
-                        Text(_formatDateTime(file.lastModifiedSync()), style: const TextStyle(color: kTextSecondary, fontSize: 11)),
+                        Text(
+                            file.path == _safety?.path
+                                ? 'يعيد بياناتك كما كانت قبل أن تستعيد\n${_formatDateTime(file.lastModifiedSync())}'
+                                : _formatDateTime(file.lastModifiedSync()), style: const TextStyle(color: kTextSecondary, fontSize: 11)),
                       ],
                     ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _isRestoring ? null : () => _startRestoreFlow(file),
                     icon: const Icon(Icons.restore, size: 16, color: _red),
-                    label: const Text('استعادة', style: TextStyle(color: _red, fontSize: 13)),
+                    label: Text(file.path == _safety?.path ? 'تراجع' : 'استعادة',
+                        style: const TextStyle(color: _red, fontSize: 13)),
                   ),
                 ],
               ),

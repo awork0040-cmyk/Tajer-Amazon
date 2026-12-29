@@ -190,13 +190,18 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
 
     // طلب غير جديد: الحالة فقط
     if (op.status != OperationStatus.unconfirmed) {
+      final first = switch (op.status) {
+        OperationStatus.confirmed => 'هذا الطلب جاهز بالفعل.',
+        OperationStatus.outForDelivery => 'هذا الطلب مع السائق.',
+        OperationStatus.delivered => 'تم توصيل هذا الطلب.',
+        _ => 'هذا الطلب في سلة المحذوفات.',
+      };
       return Text(
-        _statusText(op.status),
+        '$first\nوضع الفرز للطلبات الجديدة فقط.',
         textAlign: TextAlign.center,
         style: TextStyle(
             color: _statusColor(op.status),
-            fontSize: 20,
-            fontWeight: FontWeight.bold),
+            fontSize: 16, height: 1.6, fontWeight: FontWeight.bold),
       );
     }
 

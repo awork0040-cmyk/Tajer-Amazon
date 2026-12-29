@@ -218,6 +218,7 @@ class _SortingScreenState extends State<SortingScreen> {
   void _showSettingsDialog() {
     int tempShelves = _data!.shelvesPerBatch;
     SortMethod tempMethod = _data!.sortMethod;
+    final oldMethod = tempMethod;
     var saving = false;
     var failed = false;
 
@@ -326,7 +327,11 @@ class _SortingScreenState extends State<SortingScreen> {
                           if (!ctx.mounted) return;
                           if (done) {
                             Navigator.pop(ctx);
-                            if (mounted) _showSnack('تم حفظ الإعدادات', kPrimary);
+                            if (mounted && tempMethod != oldMethod) {
+                              await _offerRedistribute();
+                            } else if (mounted) {
+                              _showSnack('تم حفظ الإعدادات', kPrimary);
+                            }
                           } else {
                             setInner(() {
                               saving = false;
@@ -352,6 +357,19 @@ class _SortingScreenState extends State<SortingScreen> {
         );
       },
     );
+  }
+
+  Future<void> _offerRedistribute() async {
+    final ok = await confirmSave(
+      context,
+      title: 'تم حفظ الإعدادات',
+      message: 'لتطبيق الترتيب الجديد يجب إعادة توزيع الرفوف، وقد تتغير أرقام رفوف العملاء غير المثبتين وستحتاج إلى نقل أغراضهم.',
+      confirmLabel: 'إعادة التوزيع الآن',
+      cancelLabel: 'لاحقاً',
+      color: kPrimaryDark,
+      action: () => appDb.reorderFullNonPinned(),
+    );
+    if (ok && mounted) _showSnack('تمت إعادة الترتيب', kPrimary);
   }
 
   Widget _buildRadio(BuildContext ctx, SortMethod current, SortMethod value, String label, VoidCallback onTap) {
