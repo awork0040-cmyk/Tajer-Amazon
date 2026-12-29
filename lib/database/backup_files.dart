@@ -64,12 +64,16 @@ List<File> _filesIn(Directory dir, String kind) {
 
 /// أحدث ملف من هذا النوع، أو null.
 Future<File?> latestBackup(String kind) async {
-  final list = _filesIn(await _privateDir(), kind);
-  return list.isEmpty ? null : list.first;
+  try {
+    final list = _filesIn(await _privateDir(), kind);
+    return list.isEmpty ? null : list.first;
+  } catch (_) {
+    return null;
+  }
 }
 
 /// يكتب ويقرأ ويتأكد، وبعدها فقط يمسح السابق.
-Future<File?> _writeVerified(Directory dir, String kind, String name, String content) async {
+Future<File?> _writeVerified(Directory dir, String kind, String name, String content, [Set<String>? only]) async {
   final file = File('${dir.path}/$name');
   try {
     await file.writeAsString(content, flush: true);
@@ -85,6 +89,7 @@ Future<File?> _writeVerified(Directory dir, String kind, String name, String con
   }
   for (final old in _filesIn(dir, kind)) {
     if (old.path == file.path) continue;
+    if (only != null && !only.contains(old.uri.pathSegments.last)) continue;
     try {
       await old.delete();
     } catch (_) {}
@@ -97,10 +102,13 @@ Future<SavedBackup?> saveBackup(String kind) async {
   final content = await appDb.exportBackup();
   final stamp = DateTime.now().toIso8601String().replaceAll(RegExp(r'[^0-9]'), '').substring(0, 14);
   final name = 'tajer_${kind}_$stamp.json';
+  final mine = {
+    for (final f in _filesIn(await _privateDir(), kind)) f.uri.pathSegments.last
+  };
   final private = await _writeVerified(await _privateDir(), kind, name, content);
   if (private == null) return null;
   final dir = await _publicDir();
-  final public = dir == null ? null : await _writeVerified(dir, kind, name, content);
+  final public = dir == null ? null : await _writeVerified(dir, kind, name, content, mine);
   return SavedBackup(public ?? private, public != null);
 }
 

@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import 'dart:async';
 import '../database/trash_view.dart';
-import '../services/backup_service.dart';
+import 'dart:io';
+import '../database/backup_files.dart';
 import 'trash_screen.dart';
 import 'backup_screen.dart';
 import 'restore_screen.dart';
@@ -15,7 +16,7 @@ class DataManagementScreen extends StatefulWidget {
 }
 
 class _DataManagementScreenState extends State<DataManagementScreen> {
-  BackupFileInfo? _lastBackup;
+  File? _lastBackup;
   bool _loadingBackup = true;
 
   @override
@@ -37,7 +38,7 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
   }
 
   Future<void> _loadLastBackup() async {
-    final latest = await BackupService.instance.getLatestBackup();
+    final latest = await latestBackup(kBackupKind);
     if (!mounted) return;
     setState(() {
       _lastBackup = latest;
@@ -116,13 +117,13 @@ class _DataManagementScreenState extends State<DataManagementScreen> {
   String _backupSubtitle() {
     if (_loadingBackup) return 'جاري التحميل...';
     if (_lastBackup == null) return 'لا توجد نسخة احتياطية بعد';
-    final dt = _lastBackup!.createdAt;
+    final dt = _lastBackup!.lastModifiedSync();
     final y = dt.year;
     final m = dt.month.toString().padLeft(2, '0');
     final d = dt.day.toString().padLeft(2, '0');
     final hh = dt.hour.toString().padLeft(2, '0');
     final mm = dt.minute.toString().padLeft(2, '0');
-    return 'آخر نسخة: $y-$m-$d $hh:$mm (${_lastBackup!.formattedSize})';
+    return 'آخر نسخة: $y-$m-$d $hh:$mm (${(_lastBackup!.lengthSync() / 1024).toStringAsFixed(1)} KB)';
   }
 
   String _trashSubtitle() {

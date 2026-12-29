@@ -1,7 +1,11 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
-import '../services/backup_service.dart';
+import 'dart:io';
+import 'package:share_plus/share_plus.dart';
+import '../database/backup_data.dart';
+import '../database/backup_files.dart';
+import '../database/database_gate.dart';
 
 class BackupScreen extends StatefulWidget {
   const BackupScreen({Key? key}) : super(key: key);
@@ -12,30 +16,25 @@ class BackupScreen extends StatefulWidget {
 
 class _BackupScreenState extends State<BackupScreen> {
   static const Color _red = Color(0xFFE53935);
-  static const Color _green = Color(0xFF3FB950);
   static const Color _orange = Color(0xFFF0883E);
 
   bool _isLoading = true;
   bool _isCreating = false;
-  List<BackupFileInfo> _backups = [];
-
-  // إعدادات النسخ التلقائي (واجهة فقط — لم تُحفظ في DataService بعد)
-  bool _autoBackupEnabled = false;
-  String _autoBackupFrequency = 'daily';
-  TimeOfDay _autoBackupTime = const TimeOfDay(hour: 9, minute: 0);
+  File? _last;
+  DateTime? _lastAt;
 
   @override
   void initState() {
     super.initState();
-    _loadBackups();
+    _loadLast();
   }
 
-  Future<void> _loadBackups() async {
-    setState(() => _isLoading = true);
-    final list = await BackupService.instance.listBackups();
+  Future<void> _loadLast() async {
+    final file = await latestBackup(kBackupKind);
     if (!mounted) return;
     setState(() {
-      _backups = list;
+      _last = file;
+      _lastAt = file?.lastModifiedSync();
       _isLoading = false;
     });
   }
@@ -125,105 +124,69 @@ class _BackupScreenState extends State<BackupScreen> {
       return;
     }
     setState(() => _isCreating = true);
-    final result = await BackupService.instance.createBackup();
+    SavedBackup? saved;
+    try {
+      final old = await latestBackup(kBackupKind);
+      if (old != null) {
+        final before = await liveOrdersIn(await old.readAsString());
+        final now = await liveOrdersIn(await appDb.exportBackup());
+        if (before != null && now != null && now * 2 < before) {
+          if (!mounted) return;
+          final go = await _ask('انتبه', 'النسخة الجديدة فيها ($now) طلبات، والسابقة ($before). هل تريد استبدالها؟', 'استبدال', 'تراجع');
+          if (!go) {
+            if (mounted) setState(() => _isCreating = false);
+            return;
+          }
+        }
+      }
+      saved = await saveBackup(kBackupKind);
+    } catch (_) {}
     if (!mounted) return;
     setState(() => _isCreating = false);
-    if (result == null) {
-      _showSnack('تعذّر إنشاء النسخة. تحقق من المساحة المتوفرة', _red);
+    if (saved == null) {
+      _showSnack('لم يتم النسخ، يرجى المحاولة مرة أخرى.', _red);
       return;
     }
-    await _loadBackups();
+    await _loadLast();
     if (!mounted) return;
-    _showSnack('تم إنشاء النسخة بنجاح', _green);
+    final send = await _ask(
+      'تم النسخ بنجاح',
+      saved.inDocuments
+          ? 'حُفظت النسخة في المستندات داخل مجلد TajerAmazon. أرسلها إلى مكان خارج الهاتف حتى لا تضيع.'
+          : 'تعذر الحفظ في المستندات، والنسخة محفوظة داخل التطبيق فقط. أرسلها إلى مكان خارج الهاتف.',
+      'مشاركة',
+      'لاحقاً',
+    );
+    if (send && mounted) await _share(saved.file);
   }
 
-  Future<void> _onShareLast() async {
-    if (_backups.isEmpty) return;
-    if (kIsWeb) {
-      _showSnack('المشاركة متاحة على التطبيق الأصلي فقط', _orange);
-      return;
-    }
-    await BackupService.instance.shareBackup(_backups.first.filePath);
-    if (!mounted) return;
-    _showSnack('جاري فتح خيارات المشاركة...', kPrimary);
-  }
-
-  Future<void> _onShareOne(BackupFileInfo info) async {
-    if (kIsWeb) {
-      _showSnack('المشاركة متاحة على التطبيق الأصلي فقط', _orange);
-      return;
-    }
-    await BackupService.instance.shareBackup(info.filePath);
-    if (!mounted) return;
-    _showSnack('جاري فتح خيارات المشاركة...', kPrimary);
-  }
-
-  Future<void> _onDeleteOne(BackupFileInfo info) async {
-    final confirmed = await showDialog<bool>(
+  Future<bool> _ask(String title, String message, String yes, String no) async {
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: kSurfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text(
-          'حذف النسخة',
-          style: TextStyle(color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
-          textAlign: TextAlign.center,
-        ),
-        content: Text(
-          'سيتم حذف الملف "${info.fileName}" نهائياً.',
-          style: const TextStyle(color: kTextSecondary, fontSize: 14),
-          textAlign: TextAlign.center,
-        ),
-        actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
+        title: Text(title, textAlign: TextAlign.center, style: const TextStyle(color: kTextPrimary, fontSize: 17)),
+        content: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: kTextSecondary, height: 1.5)),
         actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('إلغاء', style: TextStyle(color: kTextSecondary, fontSize: 15)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _red,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text(
-                    'حذف',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(no)),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(yes)),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    await BackupService.instance.deleteBackup(info.filePath);
-    await _loadBackups();
-    if (!mounted) return;
-    _showSnack('تم حذف النسخة', _red);
+    return ok == true;
   }
 
-  Future<void> _pickTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _autoBackupTime,
-    );
-    if (picked != null && mounted) {
-      setState(() => _autoBackupTime = picked);
+  Future<void> _share(File file) async {
+    try {
+      await Share.shareXFiles([XFile(file.path)], subject: 'نسخة احتياطية');
+    } catch (_) {
+      if (mounted) _showSnack('تعذرت المشاركة', _red);
     }
+  }
+
+  Future<void> _onShareLast() async {
+    final file = _last;
+    if (file != null) await _share(file);
   }
 
   @override
@@ -261,14 +224,7 @@ class _BackupScreenState extends State<BackupScreen> {
                     _buildCreateButton(),
                     const SizedBox(height: 10),
                     _buildShareLastButton(),
-                    const SizedBox(height: 20),
-                    _buildSectionTitle('النسخ السابقة'),
-                    const SizedBox(height: 10),
-                    _buildBackupsList(),
-                    const SizedBox(height: 20),
-                    _buildAutoBackupCard(),
-                    const SizedBox(height: 12),
-                  ],
+                    ],
                 ),
         ),
       ),
@@ -300,7 +256,7 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Widget _buildLastBackupCard() {
-    final last = _backups.isEmpty ? null : _backups.first;
+    final last = _lastAt;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: _neumorphicDecoration(),
@@ -333,7 +289,7 @@ class _BackupScreenState extends State<BackupScreen> {
             )
           else ...[
             Text(
-              _formatDateTime(last.createdAt),
+              _formatDateTime(last),
               style: const TextStyle(color: kTextSecondary, fontSize: 14),
             ),
             const SizedBox(height: 8),
@@ -345,7 +301,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 border: Border.all(color: const Color(0xFFFFC107).withOpacity(0.35), width: 1),
               ),
               child: Text(
-                _relativeDays(last.createdAt),
+                _relativeDays(last),
                 style: const TextStyle(
                   color: Color(0xFFFFC107),
                   fontSize: 11,
@@ -411,7 +367,7 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Widget _buildShareLastButton() {
-    final enabled = _backups.isNotEmpty;
+    final enabled = _last != null;
     return SizedBox(
       height: 55,
       child: OutlinedButton.icon(
@@ -436,208 +392,6 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         ),
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(String title) {
-    return Row(
-      children: [
-        Text(
-          title,
-          style: const TextStyle(color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBackupsList() {
-    if (_backups.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        alignment: Alignment.center,
-        child: const Text(
-          'لا توجد نسخ سابقة',
-          style: TextStyle(color: kTextSecondary, fontSize: 13),
-        ),
-      );
-    }
-    final visible = _backups.take(3).toList();
-    return Column(
-      children: visible.map((b) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: _neumorphicDecoration(),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: (b.isProtection ? _orange : kPrimary).withOpacity(0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    b.isProtection ? Icons.shield_outlined : Icons.folder_zip_outlined,
-                    color: b.isProtection ? _orange : kPrimary,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _formatDateTime(b.createdAt),
-                        style: const TextStyle(
-                          color: kTextPrimary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${b.formattedSize} — ${b.customerCount} عميل — ${b.operationCount} طلب',
-                        style: const TextStyle(color: kTextSecondary, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _onShareOne(b),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      child: const Icon(Icons.share_outlined, color: kPrimary, size: 18),
-                    ),
-                  ),
-                ),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _onDeleteOne(b),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      child: const Icon(Icons.delete_outline, color: _red, size: 18),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _buildAutoBackupCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _neumorphicDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'النسخ التلقائي',
-                  style: TextStyle(
-                    color: kTextPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              Switch(
-                value: _autoBackupEnabled,
-                activeColor: kPrimary,
-                onChanged: (v) {
-                  setState(() => _autoBackupEnabled = v);
-                  _showSnack(
-                    'النسخ التلقائي سيُفعّل بعد ربط قاعدة البيانات',
-                    _orange,
-                  );
-                },
-              ),
-            ],
-          ),
-          if (_autoBackupEnabled) ...[
-            const SizedBox(height: 6),
-            const Text(
-              'التكرار',
-              style: TextStyle(color: kTextSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: kScaffoldBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _autoBackupFrequency,
-                  isExpanded: true,
-                  dropdownColor: kSurfaceColor,
-                  iconEnabledColor: kPrimary,
-                  style: const TextStyle(color: kTextPrimary, fontSize: 14),
-                  items: const [
-                    DropdownMenuItem(value: 'daily', child: Text('يومي')),
-                    DropdownMenuItem(value: 'weekly', child: Text('أسبوعي')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _autoBackupFrequency = v);
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'الوقت',
-              style: TextStyle(color: kTextSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: _pickTime,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: kScaffoldBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.access_time, color: kPrimary, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${_autoBackupTime.hour.toString().padLeft(2, '0')}:${_autoBackupTime.minute.toString().padLeft(2, '0')}',
-                        style: const TextStyle(color: kTextPrimary, fontSize: 14),
-                        textDirection: TextDirection.ltr,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'ملاحظة: الحفظ الدائم للإعدادات سيُضاف مع Drift.',
-              style: TextStyle(color: kTextSecondary, fontSize: 11, height: 1.4),
-            ),
-          ],
-        ],
       ),
     );
   }
