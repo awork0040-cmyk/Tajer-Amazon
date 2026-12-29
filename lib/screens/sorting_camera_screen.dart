@@ -42,17 +42,6 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     return buf.toString();
   }
 
-  String _formatDate(DateTime dt) {
-    final y = dt.year.toString().padLeft(4, '0');
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    final isAm = dt.hour < 12;
-    final period = isAm ? 'ص' : 'م';
-    int hour12 = dt.hour % 12;
-    if (hour12 == 0) hour12 = 12;
-    final min = dt.minute.toString().padLeft(2, '0');
-    return '$y/$m/$d  $hour12:$min $period';
-  }
 
   String _statusText(OperationStatus s) {
     switch (s) {
@@ -84,61 +73,6 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     }
   }
 
-  Future<void> _showDeliveryDialog(Operation op) async {
-    if (!mounted) return;
-    final isDelivered = op.status == OperationStatus.delivered;
-    final customerName = _scannedCustomer?.primaryName ?? op.customerName;
-    final date = await appDb.getStageStartForOperation(op);
-    if (!mounted) return;
-    final dateStr = date != null ? _formatDate(date) : '—';
-    await showDialog(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: kSurfaceColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: Text(
-            isDelivered ? 'الطلب تم توصيله' : 'الطلب جاري التوصيل',
-            style: const TextStyle(
-                color: kTextPrimary, fontSize: 17, fontWeight: FontWeight.bold),
-            textAlign: TextAlign.center,
-          ),
-          content: Text(
-            isDelivered
-                ? 'هذا الطلب رقم ${op.serial} يخص العميل "$customerName"، وقد سُلّم للعميل بتاريخ $dateStr.'
-                : 'هذا الطلب رقم ${op.serial} يخص العميل "$customerName"، ويجب أن يكون قد سُلّم للسائق مع باقي الطلبات بتاريخ $dateStr.',
-            style: const TextStyle(
-                color: kTextSecondary, fontSize: 13.5, height: 1.5),
-            textAlign: TextAlign.center,
-          ),
-          actionsPadding:
-              const EdgeInsets.only(bottom: 12, left: 16, right: 16),
-          actions: [
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kPrimary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                ),
-                child: const Text('حسناً',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<String?> _lookupSerial(String serial) async {
     if (await appDb.isLostSerial(serial)) {
       return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
@@ -160,10 +94,6 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     _scannedCustomer = customer;
     if (op.status == OperationStatus.unconfirmed) {
       return const ScanOutcome.ok();
-    }
-    if (op.status == OperationStatus.outForDelivery ||
-        op.status == OperationStatus.delivered) {
-      return ScanOutcome.fail('', after: () => _showDeliveryDialog(op));
     }
     return const ScanOutcome.fail('');
   }
