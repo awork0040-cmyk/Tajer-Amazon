@@ -32,6 +32,7 @@ class QuickSaleScreen extends StatefulWidget {
 
 class _QuickSaleScreenState extends State<QuickSaleScreen> {
   String _amount = '0';
+  String? _rejectedAmount;
   final TextEditingController _nameController = TextEditingController();
   final FocusNode _nameFocusNode = FocusNode();
   final LayerLink _layerLink = LayerLink();
@@ -318,7 +319,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     if (!_isGift) {
       final error = amountError(int.tryParse(_amount) ?? 0);
       if (error != null) {
-        _showSnackBar(error, Colors.red);
+        setState(() => _rejectedAmount = _amount);
         return;
       }
     }
@@ -645,6 +646,20 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
               ],
             ],
           ),
+          if (!_isGift && _rejectedAmount == _amount) ...[
+            const SizedBox(height: kSpacingInner),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                amountError(int.tryParse(_amount) ?? 0) ?? '',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: Color(0xFFE53935),
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
         ],
       ),
     );
