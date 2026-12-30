@@ -21,7 +21,6 @@ class _BackupScreenState extends State<BackupScreen> {
 
   bool _isLoading = true;
   bool _isCreating = false;
-  File? _last;
   DateTime? _lastAt;
 
   @override
@@ -34,7 +33,6 @@ class _BackupScreenState extends State<BackupScreen> {
     final file = await latestBackup(kBackupKind);
     if (!mounted) return;
     setState(() {
-      _last = file;
       _lastAt = file?.lastModifiedSync();
       _isLoading = false;
     });
@@ -118,7 +116,7 @@ class _BackupScreenState extends State<BackupScreen> {
     return 'منذ $days يوماً';
   }
 
-  Future<void> _onCreateBackup() async {
+  Future<void> _onCreateBackup({bool share = false}) async {
     if (_isCreating) return;
     if (kIsWeb) {
       _showSnack('النسخ الاحتياطي متاح على التطبيق الأصلي فقط', _orange);
@@ -150,6 +148,10 @@ class _BackupScreenState extends State<BackupScreen> {
     }
     await _loadLast();
     if (!mounted) return;
+    if (share) {
+      await _share(saved.file);
+      return;
+    }
     final send = await _ask(
       'تم النسخ بنجاح',
       saved.inDocuments
@@ -186,8 +188,7 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _onShareLast() async {
-    final file = _last;
-    if (file != null) await _share(file);
+    await _onCreateBackup(share: true);
   }
 
   @override
@@ -368,7 +369,7 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Widget _buildShareLastButton() {
-    final enabled = _last != null;
+    final enabled = !_isCreating;
     return SizedBox(
       height: 55,
       child: OutlinedButton.icon(
@@ -379,7 +380,7 @@ class _BackupScreenState extends State<BackupScreen> {
           size: 20,
         ),
         label: Text(
-          'مشاركة آخر نسخة',
+          'مشاركة نسخة من بياناتي الآن',
           style: TextStyle(
             color: enabled ? kPrimary : kTextSecondary.withOpacity(0.4),
             fontWeight: FontWeight.bold,
