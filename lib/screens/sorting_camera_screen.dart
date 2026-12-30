@@ -77,7 +77,7 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     if (await appDb.isLostSerial(serial)) {
       return 'هذا الطلب مفقود من النسخة الاحتياطية. سجّله من جديد واطبع له ملصق جديد، والملصق القديم ملغي.';
     }
-    if (await appDb.isRetiredSerial(serial)) return 'ستيكر محذوف، استبدل بستيكر جديد';
+    if (await appDb.isRetiredSerial(serial)) return 'هذا الملصق لم يعد صالحاً بعد آخر تعديل لسعر الطلب.';
     if (await appDb.getOperationBySerial(serial) == null) return 'الرقم غير مسجل في التطبيق.';
     return null;
   }
