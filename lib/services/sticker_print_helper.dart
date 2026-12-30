@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import '../utils/store_info.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -70,7 +71,7 @@ class StickerPrintHelper {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: color,
+      backgroundColor: snackColor(color),
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 2),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

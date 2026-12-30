@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -231,7 +232,7 @@ class _ScannerScreenState extends State<ScannerScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(overrideMessage ?? _unreadableMessage),
-        backgroundColor: const Color(0xFFE53935),
+        backgroundColor: snackColor(const Color(0xFFE53935)),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/operation_model.dart';
@@ -81,7 +82,7 @@ void showAppSnackBar(
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(message),
-      backgroundColor: backgroundColor ?? kPrimaryDark,
+      backgroundColor: snackColor(backgroundColor ?? kPrimaryDark),
       behavior: SnackBarBehavior.floating,
       duration: duration,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

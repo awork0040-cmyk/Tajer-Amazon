@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../database/database_gate.dart';
@@ -112,7 +113,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: color,
+        backgroundColor: snackColor(color),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 1),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

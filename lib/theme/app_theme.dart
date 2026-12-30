@@ -83,6 +83,10 @@ class LightPalette {
 ThemeData buildDarkTheme() {
   return ThemeData(
     brightness: Brightness.dark,
+    snackBarTheme: const SnackBarThemeData(
+      contentTextStyle: TextStyle(
+          color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+    ),
     scaffoldBackgroundColor: DarkPalette.scaffoldBg,
     primaryColor: DarkPalette.primary,
     extensions: const [
@@ -110,6 +114,10 @@ ThemeData buildDarkTheme() {
 ThemeData buildLightTheme() {
   return ThemeData(
     brightness: Brightness.light,
+    snackBarTheme: const SnackBarThemeData(
+      contentTextStyle: TextStyle(
+          color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+    ),
     scaffoldBackgroundColor: LightPalette.scaffoldBg,
     primaryColor: LightPalette.primary,
     extensions: const [
@@ -130,3 +138,7 @@ ThemeData buildLightTheme() {
     ),
   );
 }
+
+/// يغمّق الأحمر بالأشرطة السفلية حتى ينقرأ الخط الأبيض.
+Color snackColor(Color c) =>
+    c.r > 0.7 && c.g < 0.4 && c.b < 0.4 ? const Color(0xFFC62828) : c;

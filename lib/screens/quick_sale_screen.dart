@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import '../utils/store_info.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -281,7 +282,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: color,
+        backgroundColor: snackColor(color),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -301,7 +302,7 @@ class _QuickSaleScreenState extends State<QuickSaleScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: const Text('الطابعة غير متصلة'),
-        backgroundColor: Colors.red,
+        backgroundColor: snackColor(Colors.red),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
         action: SnackBarAction(

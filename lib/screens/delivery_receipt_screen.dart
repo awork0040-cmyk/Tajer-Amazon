@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/customer_model.dart';
@@ -76,7 +77,7 @@ class DeliveryReceiptScreen extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text('تعذر فتح واتساب'),
-          backgroundColor: const Color(0xFFE53935),
+          backgroundColor: snackColor(const Color(0xFFE53935)),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),

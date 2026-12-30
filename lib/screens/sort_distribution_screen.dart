@@ -1,4 +1,5 @@
 
+import '../theme/app_theme.dart' show snackColor;
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import 'dart:async';
@@ -91,7 +92,7 @@ class _SortDistributionScreenState
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: color,
+        backgroundColor: snackColor(color),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
         shape: RoundedRectangleBorder(

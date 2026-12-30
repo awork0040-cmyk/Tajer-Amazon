@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show snackColor;
 import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 
@@ -63,7 +64,7 @@ class _AppInfoScreenState extends State<AppInfoScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: color,
+        backgroundColor: snackColor(color),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 1),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
