@@ -43,21 +43,6 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
   }
 
 
-  String _statusText(OperationStatus s) {
-    switch (s) {
-      case OperationStatus.unconfirmed:
-        return 'جديد';
-      case OperationStatus.confirmed:
-        return 'جاهز';
-      case OperationStatus.outForDelivery:
-        return 'جاري التوصيل';
-      case OperationStatus.delivered:
-        return 'تم التوصيل';
-      case OperationStatus.deleted:
-        return 'محذوف';
-    }
-  }
-
   Color _statusColor(OperationStatus s) {
     switch (s) {
       case OperationStatus.unconfirmed:
@@ -92,7 +77,8 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
     final customer = (await appDb.getCustomerById(op.customerId))?.toModel();
     _scannedOperation = op;
     _scannedCustomer = customer;
-    if (op.status == OperationStatus.unconfirmed) {
+    if (op.status == OperationStatus.unconfirmed ||
+        op.status == OperationStatus.confirmed) {
       return const ScanOutcome.ok();
     }
     return const ScanOutcome.fail('');
@@ -118,58 +104,68 @@ class _SortingCameraScreenState extends State<SortingCameraScreen> {
       );
     }
 
-    // طلب غير جديد: الحالة فقط
-    if (op.status != OperationStatus.unconfirmed) {
+    // طلب غير جديد ولا جاهز: الحالة فقط
+    if (op.status != OperationStatus.unconfirmed &&
+        op.status != OperationStatus.confirmed) {
       final first = switch (op.status) {
-        OperationStatus.confirmed => 'هذا الطلب جاهز بالفعل.',
         OperationStatus.outForDelivery => 'هذا الطلب مع السائق.',
         OperationStatus.delivered => 'تم توصيل هذا الطلب.',
         _ => 'هذا الطلب في سلة المحذوفات.',
       };
       return Text(
-        '$first\nوضع الفرز للطلبات الجديدة فقط.',
+        '$first\nوضع الفرز للطلبات الجديدة والجاهزة فقط.',
         textAlign: TextAlign.center,
         style: TextStyle(
             color: _statusColor(op.status),
             fontSize: 16, height: 1.6, fontWeight: FontWeight.bold),
       );
     }
-
-    // طلب جديد: الرف والعميل والوجبة والمبلغ والحالة
     final shelves = _scannedCustomer?.shelfNumbers ?? const <int>[];
-    final shelfText = shelves.isEmpty ? 'بدون رف' : 'رف ${shelves.join('، ')}';
+    final shelfText = shelves.isEmpty ? 'بدون رف' : 'رف ${shelves.join(' و ')}';
     final customerName = _scannedCustomer?.primaryName ?? op.customerName;
-    final batchAndAmount =
-        '${_batchName(_scannedCustomer?.assignedBatch)} + ${_formatAmount(op.amount)} د.ع';
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           shelfText,
+          textAlign: TextAlign.center,
           style: const TextStyle(
-              color: kPrimary, fontSize: 36, fontWeight: FontWeight.bold),
+              color: kPrimary, fontSize: 32, fontWeight: FontWeight.bold),
         ),
+        if (shelves.isNotEmpty)
+          Text(
+            _batchName(_scannedCustomer?.assignedBatch),
+            style: const TextStyle(color: kTextSecondary, fontSize: 12),
+          ),
         const SizedBox(height: 10),
-        Divider(color: Colors.white.withOpacity(0.1)),
+        Divider(color: Colors.white.withOpacity(0.1), height: 1),
         const SizedBox(height: 10),
-        Text(
-          customerName,
-          style: const TextStyle(
-              color: kTextPrimary, fontSize: 18, fontWeight: FontWeight.bold),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                customerName,
+                style: const TextStyle(
+                    color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+            Text(
+              '${_formatAmount(op.amount)} د.ع',
+              style: const TextStyle(
+                  color: kTextPrimary, fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+          ],
         ),
         const SizedBox(height: 6),
-        Text(
-          batchAndAmount,
-          style: const TextStyle(color: kTextSecondary, fontSize: 13),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _statusText(op.status),
-          style: TextStyle(
-              color: _statusColor(op.status),
-              fontSize: 14,
-              fontWeight: FontWeight.bold),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            op.status == OperationStatus.unconfirmed ? 'طلب جديد' : 'طلب جاهز',
+            style: TextStyle(
+                color: _statusColor(op.status),
+                fontSize: 14,
+                fontWeight: FontWeight.bold),
+          ),
         ),
       ],
     );
