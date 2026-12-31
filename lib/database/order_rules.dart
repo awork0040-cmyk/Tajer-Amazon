@@ -1266,3 +1266,59 @@ extension AutoPurgeRules on AppDatabase {
     return count >= days && !now.isBefore(from.add(Duration(days: days)));
   }
 }
+
+extension ReturnRules on AppDatabase {
+  /// يرجع طلبات من السائق إلى «جاهز».
+  Future<void> returnOperationsFromDriver(List<String> opIds) {
+    return transaction(() async {
+      final readyKeys = <String, String>{};
+      final cards = <String, String>{};
+      for (final opId in opIds) {
+        final op = await _liveOperation(opId);
+        if (op == null || op.status != OperationStatus.outForDelivery) continue;
+        final key = await _findOpenKey(op.customerId, OperationStatus.confirmed) ??
+            await _createKey(op.customerId, OperationStatus.confirmed,
+                op.confirmedAt ?? op.createdAt);
+        readyKeys[op.customerId] = key;
+        final card = op.deliveryGroupKey;
+        if (card != null) cards[card] = op.customerId;
+        await (update(operations)..where((o) => o.id.equals(opId))).write(
+          OperationsCompanion(
+            status: const Value(OperationStatus.confirmed),
+            readyGroupKey: Value(key),
+            deliveryGroupKey: const Value(null),
+            outForDeliveryAt: const Value(null),
+          ),
+        );
+      }
+      // البطاقة رجعت كلها: المحذوف منها لم يعد تابعاً للسائق.
+      for (final card in cards.entries) {
+        final mates = await (select(operations)
+              ..where((o) => o.deliveryGroupKey.equals(card.key)))
+            .get();
+        if (mates.any((o) =>
+            o.status == OperationStatus.outForDelivery ||
+            o.status == OperationStatus.delivered)) {
+          continue;
+        }
+        for (final o in mates) {
+          if (o.status != OperationStatus.deleted ||
+              o.previousStatus != OperationStatus.outForDelivery) {
+            continue;
+          }
+          await (update(operations)..where((x) => x.id.equals(o.id))).write(
+            OperationsCompanion(
+              previousStatus: const Value(OperationStatus.confirmed),
+              readyGroupKey: Value(readyKeys[card.value]),
+              deliveryGroupKey: const Value(null),
+              outForDeliveryAt: const Value(null),
+            ),
+          );
+        }
+      }
+      for (final c in readyKeys.keys) {
+        await _recalculateStats(c);
+      }
+    });
+  }
+}

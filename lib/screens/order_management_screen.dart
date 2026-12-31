@@ -320,6 +320,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           formatAmount: _formatAmount,
           formatDate: _formatDate,
           onCancelOrder: _onCancelSingleOrder,
+          onReturnOrder: _onReturnSingleOrder,
           stream: stream,
           groupKey: groupKey,
         ),
@@ -336,6 +337,29 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         action: () => appDb.cancelDeliveryOrder(opId));
     if (ok && mounted) _showSnack('تم نقل الطلب لسلة المحذوفات', kDanger);
     return ok;
+  }
+
+  Future<bool> _onReturnSingleOrder(String opId) async {
+    final ok = await confirmSave(context,
+        title: 'إرجاع من السائق',
+        message: 'هل تريد إرجاع هذا الطلب من السائق؟ سيعود إلى الطلبات الجاهزة.',
+        confirmLabel: 'إرجاع',
+        color: kPrimary.withOpacity(0.78),
+        action: () => appDb.returnOperationsFromDriver([opId]));
+    if (ok && mounted) _showSnack('تم الإرجاع إلى الطلبات الجاهزة', kGreen);
+    return ok;
+  }
+
+  Future<void> _onReturnOrders(List<Operation> targetOps) async {
+    if (targetOps.isEmpty) return;
+    final ids = targetOps.map((o) => o.id).toList();
+    final ok = await confirmSave(context,
+        title: 'إرجاع من السائق',
+        message: 'هل تريد إرجاع جميع طلبات العميل من السائق؟ ستعود إلى الطلبات الجاهزة.',
+        confirmLabel: 'إرجاع',
+        color: kPrimary.withOpacity(0.78),
+        action: () => appDb.returnOperationsFromDriver(ids));
+    if (ok && mounted) _showSnack('تم الإرجاع إلى الطلبات الجاهزة', kGreen);
   }
 
   Future<void> _onMarkAsDelivered(String customerId, String customerName, {required List<Operation> targetOps}) async {
@@ -1041,6 +1065,19 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
+                                    child: TextButton(
+                                      onPressed: () => _onReturnOrders(ops),
+                                      style: TextButton.styleFrom(
+                                        backgroundColor: kOrange.withOpacity(0.15),
+                                        padding: const EdgeInsets.symmetric(vertical: 14),
+                                        minimumSize: const Size(0, 46),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      child: Text('إرجاع', style: TextStyle(color: kOrange, fontWeight: FontWeight.bold, fontSize: 13)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
                                     child: ElevatedButton(
                                       onPressed: () => _onMarkAsDelivered(customerId, customerName, targetOps: ops),
                                       style: ElevatedButton.styleFrom(
@@ -1080,6 +1117,7 @@ class _DeliveryFullScreen extends StatelessWidget {
   final String Function(int) formatAmount;
   final String Function(DateTime) formatDate;
   final Future<bool> Function(String opId) onCancelOrder;
+  final Future<bool> Function(String opId) onReturnOrder;
   final Stream<OrdersView> stream;
 
   /// إن وُجد: تُعرض عمليات هذه المجموعة (البطاقة) فقط.
@@ -1092,6 +1130,7 @@ class _DeliveryFullScreen extends StatelessWidget {
     required this.formatAmount,
     required this.formatDate,
     required this.onCancelOrder,
+    required this.onReturnOrder,
     required this.stream,
     this.groupKey,
   });
@@ -1234,6 +1273,14 @@ class _DeliveryFullScreen extends StatelessWidget {
                                       style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 12),
                                     ),
                                     if (!isDeliveredTab) ...[
+                                      IconButton(
+                                        icon: Icon(Icons.undo, color: kOrange),
+                                        tooltip: 'إرجاع',
+                                        onPressed: () async {
+                                          final last = ops.length == 1;
+                                          if (await onReturnOrder(op.id) && last && context.mounted) Navigator.pop(context);
+                                        },
+                                      ),
                                       const SizedBox(width: 4),
                                       IconButton(
                                         icon: const Icon(Icons.cancel_outlined, color: kDanger),
