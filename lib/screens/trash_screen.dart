@@ -143,7 +143,20 @@ class _TrashScreenState extends State<TrashScreen> {
           backgroundColor: kSurfaceColor,
           title: Text(title, textAlign: TextAlign.center, style: const TextStyle(color: kTextPrimary, fontSize: 16)),
           content: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: kTextSecondary, height: 1.5)),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimaryDark,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                minimumSize: const Size(140, 46),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('تم', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            ),
+          ],
         ),
       );
 
@@ -158,7 +171,7 @@ class _TrashScreenState extends State<TrashScreen> {
     var ok = false;
     if (await appDb.restoreNameConflict(c.id) == null) {
       if (!mounted) return;
-      final done = await _ask('استعادة العميل', 'هل تريد استعادة العميل "$name"؟', 'استعادة', _green,
+      final done = await _ask('استعادة العميل', 'هل تريد استعادة العميل "$name"؟', 'استعادة', kPrimaryDark,
           () async => ok = await appDb.restoreCustomer(c.id));
       if (!done) return;
     } else {
@@ -169,7 +182,7 @@ class _TrashScreenState extends State<TrashScreen> {
         title: 'استعادة العميل',
         message: '',
         confirmLabel: 'استرجاع',
-        color: _green,
+        color: kPrimaryDark,
         body: (setInner) => Column(mainAxisSize: MainAxisSize.min, children: [
           Text('يوجد عميل بنفس الاسم (${c.primaryName}). اكتب اسماً جديداً للعميل قبل الاسترجاع.',
               textAlign: TextAlign.center, style: const TextStyle(color: kTextSecondary)),
@@ -224,7 +237,7 @@ class _TrashScreenState extends State<TrashScreen> {
     }
     if (!mounted) return;
     var ok = false;
-    final done = await _ask('استعادة الطلب', 'هل تريد استعادة الطلب ${op.serial}؟', 'استعادة', _green,
+    final done = await _ask('استعادة الطلب', 'هل تريد استعادة الطلب ${op.serial}؟', 'استعادة', kPrimaryDark,
         () async => ok = await appDb.restoreOperation(op.id));
     if (!done || !mounted) return;
     _showSnack(ok ? 'تم استعادة الطلب ${op.serial}' : 'تعذّرت الاستعادة', ok ? _green : _red);
@@ -242,9 +255,56 @@ class _TrashScreenState extends State<TrashScreen> {
             'هذا الطلب كان ضمن طلبات (${op.customerName}) التي تم توصيلها بتاريخ ($date). إذا استرجعته فسيُحتسب واصلاً معها. هل استلمه الزبون فعلاً؟',
             textAlign: TextAlign.center, style: const TextStyle(color: kTextSecondary, height: 1.5)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'yes'), child: const Text('نعم، استلمه', style: TextStyle(color: _green))),
-          TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: const Text('حذف نهائي', style: TextStyle(color: _red))),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تراجع')),
+          Row(
+            textDirection: TextDirection.rtl,
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, 'yes'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimaryDark,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size(0, 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('نعم، استلمه', style: TextStyle(fontWeight: FontWeight.bold))),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('تراجع', style: TextStyle(color: kTextSecondary))),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, 'delete'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    side: const BorderSide(color: _red),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('حذف نهائي', style: TextStyle(color: _red))),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -265,7 +325,7 @@ class _TrashScreenState extends State<TrashScreen> {
     if (!await _hasCustomer(card.customerId, 'الطلبات') || !mounted) return;
     var ok = false;
     final done = await _ask('استعادة الطلبات',
-        'هل تريد استعادة طلبات "${card.customerName}" (${card.ordersCount} طلبات)؟', 'استعادة', _green,
+        'هل تريد استعادة طلبات "${card.customerName}" (${card.ordersCount} طلبات)؟', 'استعادة', kPrimaryDark,
         () async => ok = await appDb.restoreCardBatch(card.batchId));
     if (!done) return;
     if (!ok) {
