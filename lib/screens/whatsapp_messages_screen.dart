@@ -25,6 +25,8 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
   ];
 
   late final TextEditingController _controller;
+  bool _editing = false;
+  String _savedText = '';
   bool _showOpsList = false;
   int _opsFormat = 0; // 0 = تسلسل+سعر، 1 = سعر فقط
   bool _isSaving = false;
@@ -33,7 +35,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController();
+    _controller = _VarController(_variables);
     _controller.addListener(_onTextChanged);
     _load();
   }
@@ -50,6 +52,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     final list = await appDb.getWhatsAppOpsList();
     if (!mounted) return;
     _controller.text = text;
+    _savedText = text;
     setState(() {
       _showOpsList = list > 0;
       _opsFormat = list == 2 ? 1 : 0;
@@ -214,11 +217,57 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     );
 
     if (confirmed != true || !mounted) return;
+    if (!await _persist(_defaultTemplate, 0) || !mounted) return;
     _controller.text = _defaultTemplate;
     setState(() {
+      _savedText = _defaultTemplate;
       _showOpsList = false;
       _opsFormat = 0;
+      _editing = false;
     });
+    _showSnack('تم حفظ القالب', const Color(0xFF3FB950));
+  }
+
+  int get _listValue => _showOpsList ? _opsFormat + 1 : 0;
+
+  Future<bool> _persist(String text, int list) async {
+    try {
+      await appDb.transaction(() async {
+        await appDb.setWhatsAppTemplate(text);
+        await appDb.setWhatsAppOpsList(list);
+      });
+      return true;
+    } catch (_) {
+      if (mounted) {
+        _showSnack('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', const Color(0xFFE53935));
+      }
+      return false;
+    }
+  }
+
+  Future<void> _setOps(bool show, int format) async {
+    if (!_loaded) return;
+    final oldShow = _showOpsList;
+    final oldFormat = _opsFormat;
+    setState(() {
+      _showOpsList = show;
+      _opsFormat = format;
+    });
+    try {
+      await appDb.setWhatsAppOpsList(_listValue);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _showOpsList = oldShow;
+        _opsFormat = oldFormat;
+      });
+      _showSnack('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', const Color(0xFFE53935));
+    }
+  }
+
+  void _onCancelEdit() {
+    _controller.text = _savedText;
+    setState(() => _editing = false);
   }
 
   Future<void> _onSave() async {
@@ -229,21 +278,17 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
       return;
     }
     setState(() => _isSaving = true);
-    try {
-      await appDb.transaction(() async {
-        await appDb.setWhatsAppTemplate(text);
-        await appDb.setWhatsAppOpsList(_showOpsList ? _opsFormat + 1 : 0);
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _isSaving = false);
-      _showSnack('لم يتم الحفظ، يرجى المحاولة مرة أخرى.', const Color(0xFFE53935));
-      return;
+    final ok = await _persist(text, _listValue);
+    if (!mounted) return;
+    if (ok) {
+      _savedText = text;
+      _controller.text = text;
     }
-    if (!mounted) return;
-    setState(() => _isSaving = false);
-    if (!mounted) return;
-    _showSnack('تم حفظ القالب', const Color(0xFF3FB950));
+    setState(() {
+      _isSaving = false;
+      if (ok) _editing = false;
+    });
+    if (ok) _showSnack('تم حفظ القالب', const Color(0xFF3FB950));
   }
 
   @override
@@ -273,9 +318,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _buildEditorCard(),
-              const SizedBox(height: 12),
-              _buildPreviewCard(),
+              _buildMessageCard(),
               const SizedBox(height: 16),
               _buildBottomButtons(),
               const SizedBox(height: 8),
@@ -286,72 +329,33 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     );
   }
 
-  Widget _buildEditorCard() {
+  Widget _buildMessageCard() {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _neumorphicDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'القالب النصي',
-            style: TextStyle(color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _editing ? 'تعديل الرسالة' : 'معاينة',
+                  style: const TextStyle(
+                      color: kTextPrimary, fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (!_editing)
+                TextButton.icon(
+                  onPressed: _loaded ? () => setState(() => _editing = true) : null,
+                  icon: const Icon(Icons.edit, size: 18, color: kPrimary),
+                  label: const Text('تعديل',
+                      style: TextStyle(color: kPrimary, fontWeight: FontWeight.bold)),
+                ),
+            ],
           ),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: kScaffoldBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: TextField(
-              controller: _controller,
-              maxLines: 6,
-              minLines: 4,
-              style: const TextStyle(color: kTextPrimary, fontSize: 14),
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                hintText: 'اكتب نص الرسالة هنا...',
-                hintStyle: TextStyle(color: kTextSecondary, fontSize: 14),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'المتغيرات (اضغط للإدراج)',
-            style: TextStyle(color: kTextSecondary, fontSize: 12),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _variables.map((v) {
-              return Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => _insertVariable(v),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: kPrimary.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: kPrimary.withOpacity(0.3), width: 1),
-                    ),
-                    child: Text(
-                      v,
-                      style: const TextStyle(
-                        color: kPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
+          if (_editing) ..._editorParts() else _previewBubble(),
           const SizedBox(height: 16),
           Divider(color: Colors.white.withOpacity(0.05), height: 1, thickness: 1),
           const SizedBox(height: 12),
@@ -366,7 +370,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
               Switch(
                 value: _showOpsList,
                 activeColor: kPrimary,
-                onChanged: (v) => setState(() => _showOpsList = v),
+                onChanged: (v) => _setOps(v, _opsFormat),
               ),
             ],
           ),
@@ -382,7 +386,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
                 'التسلسل + السعر',
                 style: TextStyle(color: kTextPrimary, fontSize: 13),
               ),
-              onChanged: (v) => setState(() => _opsFormat = v ?? 0),
+              onChanged: (v) => _setOps(true, v ?? 0),
             ),
             RadioListTile<int>(
               value: 1,
@@ -394,7 +398,7 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
                 'السعر فقط',
                 style: TextStyle(color: kTextPrimary, fontSize: 13),
               ),
-              onChanged: (v) => setState(() => _opsFormat = v ?? 1),
+              onChanged: (v) => _setOps(true, v ?? 1),
             ),
           ],
         ],
@@ -402,65 +406,115 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
     );
   }
 
-  Widget _buildPreviewCard() {
+  List<Widget> _editorParts() {
+    return [
+      Container(
+        decoration: BoxDecoration(
+          color: kScaffoldBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kPrimary.withOpacity(0.4), width: 1),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          maxLines: null,
+          minLines: 6,
+          style: const TextStyle(color: kTextPrimary, fontSize: 14, height: 1.5),
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            hintText: 'اكتب نص الرسالة هنا...',
+            hintStyle: TextStyle(color: kTextSecondary, fontSize: 14),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      const Text(
+        'المتغيرات (اضغط للإدراج)',
+        style: TextStyle(color: kTextSecondary, fontSize: 12),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: _variables.map((v) {
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _insertVariable(v),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: kPrimary.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: kPrimary.withOpacity(0.3), width: 1),
+                ),
+                child: Text(
+                  v,
+                  style: const TextStyle(
+                      color: kPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    ];
+  }
+
+  Widget _previewBubble() {
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _neumorphicDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'معاينة',
-            style: TextStyle(color: kTextSecondary, fontSize: 12),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: const BoxDecoration(
-              color: Color(0xFF075E54),
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(12),
-                topRight: Radius.zero,
-                bottomLeft: Radius.circular(12),
-                bottomRight: Radius.circular(12),
-              ),
-            ),
-            child: Text(
-              _buildPreviewText(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                height: 1.5,
-              ),
-            ),
-          ),
-        ],
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: const BoxDecoration(
+        color: Color(0xFF075E54),
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(12),
+          topRight: Radius.zero,
+          bottomLeft: Radius.circular(12),
+          bottomRight: Radius.circular(12),
+        ),
+      ),
+      child: Text(
+        _buildPreviewText(),
+        style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.5),
       ),
     );
   }
 
   Widget _buildBottomButtons() {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: Colors.white.withOpacity(0.1), width: 1),
+    );
+    if (!_editing) {
+      return SizedBox(
+        width: double.infinity,
+        height: 55,
+        child: TextButton(
+          onPressed: _loaded ? _onReset : null,
+          style: TextButton.styleFrom(shape: shape),
+          child: const Text(
+            'إعادة تعيين القالب',
+            style: TextStyle(
+                color: kTextSecondary, fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
     return Row(
       children: [
         Expanded(
           child: SizedBox(
             height: 55,
             child: TextButton(
-              onPressed: _onReset,
-              style: TextButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: Colors.white.withOpacity(0.1), width: 1),
-                ),
-              ),
+              onPressed: _isSaving ? null : _onCancelEdit,
+              style: TextButton.styleFrom(shape: shape),
               child: const Text(
-                'إعادة تعيين القالب',
+                'إلغاء',
                 style: TextStyle(
-                  color: kTextSecondary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+                    color: kTextSecondary, fontSize: 14, fontWeight: FontWeight.w600),
               ),
             ),
           ),
@@ -470,47 +524,56 @@ class _WhatsAppMessagesScreenState extends State<WhatsAppMessagesScreen> {
           flex: 2,
           child: SizedBox(
             height: 55,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: kPrimaryDark.withOpacity(0.4),
-                    blurRadius: 12,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
+            child: ElevatedButton(
+              onPressed: _isSaving ? null : _onSave,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimaryDark,
+                disabledBackgroundColor: const Color(0xFF1C2733),
+                elevation: 0,
+                shape: shape,
               ),
-              child: ElevatedButton(
-                onPressed: _isSaving ? null : _onSave,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kPrimaryDark,
-                  disabledBackgroundColor: const Color(0xFF1C2733),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: Colors.white.withOpacity(0.2), width: 1),
-                  ),
-                ),
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Text(
-                        'حفظ',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
-                      ),
-              ),
+              child: _isSaving
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Text(
+                      'حفظ',
+                      style: TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
             ),
           ),
         ),
       ],
     );
+  }
+}
+
+/// حقل القالب: المتغيرات تظهر ملونة.
+class _VarController extends TextEditingController {
+  _VarController(this.variables);
+  final List<String> variables;
+
+  @override
+  TextSpan buildTextSpan(
+      {required BuildContext context, TextStyle? style, required bool withComposing}) {
+    final pattern = RegExp(variables.map(RegExp.escape).join('|'));
+    final spans = <TextSpan>[];
+    text.splitMapJoin(
+      pattern,
+      onMatch: (m) {
+        spans.add(TextSpan(
+            text: m[0],
+            style: const TextStyle(color: kPrimary, fontWeight: FontWeight.bold)));
+        return '';
+      },
+      onNonMatch: (s) {
+        spans.add(TextSpan(text: s));
+        return '';
+      },
+    );
+    return TextSpan(style: style, children: spans);
   }
 }
