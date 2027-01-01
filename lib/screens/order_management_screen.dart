@@ -319,8 +319,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           isDeliveredTab: isDeliveredTab,
           formatAmount: _formatAmount,
           formatDate: _formatDate,
-          onCancelOrder: _onCancelSingleOrder,
-          onReturnOrder: _onReturnSingleOrder,
+          onOptions: _onSingleOrderOptions,
           stream: stream,
           groupKey: groupKey,
         ),
@@ -360,6 +359,59 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         color: kPrimary.withOpacity(0.78),
         action: () => appDb.returnOperationsFromDriver(ids));
     if (ok && mounted) _showSnack('تم الإرجاع إلى الطلبات الجاهزة', kGreen);
+  }
+
+  /// true = إرجاع، false = إلغاء، null = أُغلقت القائمة.
+  Future<bool?> _showUndoSheet(String title, {TextDirection? titleDirection}) {
+    return showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Container(
+          decoration: const BoxDecoration(color: kSurfaceColor, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 12),
+                Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2))),
+                const SizedBox(height: 16),
+                Text(title, style: const TextStyle(color: kTextPrimary, fontSize: 16, fontWeight: FontWeight.w400), textDirection: titleDirection),
+                const SizedBox(height: 12),
+                ListTile(
+                  leading: const Icon(Icons.undo, color: kPrimary),
+                  title: const Text('إرجاع من السائق', style: TextStyle(color: kTextPrimary)),
+                  onTap: () => Navigator.pop(ctx, true),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.delete_outline, color: kDanger),
+                  title: const Text('إلغاء الطلب', style: TextStyle(color: kDanger)),
+                  onTap: () => Navigator.pop(ctx, false),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onUndoCard(String customerId, String customerName, List<Operation> ops) async {
+    final back = await _showUndoSheet(customerName);
+    if (back == null || !mounted) return;
+    if (back) {
+      await _onReturnOrders(ops);
+    } else {
+      await _onCancelOrder(customerId, targetOps: ops);
+    }
+  }
+
+  Future<bool> _onSingleOrderOptions(Operation op) async {
+    final back = await _showUndoSheet(op.serial, titleDirection: TextDirection.ltr);
+    if (back == null || !mounted) return false;
+    return back ? _onReturnSingleOrder(op.id) : _onCancelSingleOrder(op.id);
   }
 
   Future<void> _onMarkAsDelivered(String customerId, String customerName, {required List<Operation> targetOps}) async {
@@ -1053,27 +1105,14 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 children: [
                                   Expanded(
                                     child: TextButton(
-                                      onPressed: () => _onCancelOrder(customerId, targetOps: ops),
-                                      style: TextButton.styleFrom(
-                                        backgroundColor: kDanger.withOpacity(0.15),
-                                        padding: const EdgeInsets.symmetric(vertical: 14),
-                                        minimumSize: const Size(0, 46),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      ),
-                                      child: const Text('إلغاء الطلب', style: TextStyle(color: kDanger, fontWeight: FontWeight.bold, fontSize: 13)),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextButton(
-                                      onPressed: () => _onReturnOrders(ops),
+                                      onPressed: () => _onUndoCard(customerId, customerName, ops),
                                       style: TextButton.styleFrom(
                                         backgroundColor: kOrange.withOpacity(0.15),
                                         padding: const EdgeInsets.symmetric(vertical: 14),
                                         minimumSize: const Size(0, 46),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                       ),
-                                      child: Text('إرجاع', style: TextStyle(color: kOrange, fontWeight: FontWeight.bold, fontSize: 13)),
+                                      child: Text('تراجع', style: TextStyle(color: kOrange, fontWeight: FontWeight.bold, fontSize: 13)),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -1116,8 +1155,7 @@ class _DeliveryFullScreen extends StatelessWidget {
   final bool isDeliveredTab;
   final String Function(int) formatAmount;
   final String Function(DateTime) formatDate;
-  final Future<bool> Function(String opId) onCancelOrder;
-  final Future<bool> Function(String opId) onReturnOrder;
+  final Future<bool> Function(Operation op) onOptions;
   final Stream<OrdersView> stream;
 
   /// إن وُجد: تُعرض عمليات هذه المجموعة (البطاقة) فقط.
@@ -1129,8 +1167,7 @@ class _DeliveryFullScreen extends StatelessWidget {
     required this.isDeliveredTab,
     required this.formatAmount,
     required this.formatDate,
-    required this.onCancelOrder,
-    required this.onReturnOrder,
+    required this.onOptions,
     required this.stream,
     this.groupKey,
   });
@@ -1246,7 +1283,14 @@ class _DeliveryFullScreen extends StatelessWidget {
                             separatorBuilder: (_, __) => const SizedBox(height: 8),
                             itemBuilder: (_, i) {
                               final op = ops[i];
-                              return Container(
+                              return GestureDetector(
+                                onLongPress: isDeliveredTab
+                                    ? null
+                                    : () async {
+                                        final last = ops.length == 1;
+                                        if (await onOptions(op) && last && context.mounted) Navigator.pop(context);
+                                      },
+                                child: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: _neumorphicDecoration(radius: 12),
                                 child: Row(
@@ -1272,27 +1316,9 @@ class _DeliveryFullScreen extends StatelessWidget {
                                       formatDate(op.createdAt),
                                       style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 12),
                                     ),
-                                    if (!isDeliveredTab) ...[
-                                      IconButton(
-                                        icon: Icon(Icons.undo, color: kOrange),
-                                        tooltip: 'إرجاع',
-                                        onPressed: () async {
-                                          final last = ops.length == 1;
-                                          if (await onReturnOrder(op.id) && last && context.mounted) Navigator.pop(context);
-                                        },
-                                      ),
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        icon: const Icon(Icons.cancel_outlined, color: kDanger),
-                                        tooltip: 'إلغاء الطلب',
-                                        onPressed: () async {
-                                          final last = ops.length == 1;
-                                          if (await onCancelOrder(op.id) && last && context.mounted) Navigator.pop(context);
-                                        },
-                                      ),
-                                    ],
                                   ],
                                 ),
+                              ),
                               );
                             },
                           ),
