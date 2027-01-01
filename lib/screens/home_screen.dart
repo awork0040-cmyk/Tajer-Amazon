@@ -20,12 +20,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const Color _bgColor = Color(0xFF151922);
   static const Color _cardColor = Color(0xFF232936);
-  static const Color _statsCardColor = Color(0xFF1D283A);
+  static const Color _statsCardColor = Color(0xFF152923);
   static const Color _borderColor = Color(0xFF343C4E);
-  static const Color _statsBorderColor = Color(0xFF3B6FE6);
+  static const Color _statsBorderColor = Color(0xFF10B981);
   static const Color _activeTabColor = Color(0xFF3A4150);
-  static const Color _accentBlue = Color(0xFF3B6FE6);
-  static const Color _sparklineColor = Color(0xFF6EA8FF);
+  static const Color _accentBlue = Color(0xFF10B981);
+  static const Color _sparklineColor = Color(0xFF34D399);
   static const Color _textPrimary = Color(0xFFF3F5F8);
   static const Color _textSecondary = Color(0xFF9AA3B2);
 
@@ -175,13 +175,18 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  _salesValues[_selectedPeriodIndex],
-                  textAlign: TextAlign.left,
-                  style: const TextStyle(
-                    color: _textPrimary,
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
+                  child: Text(
+                    _salesValues[_selectedPeriodIndex],
+                    key: ValueKey(_salesValues[_selectedPeriodIndex]),
+                    textAlign: TextAlign.left,
+                    style: const TextStyle(
+                      color: _textPrimary,
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
@@ -315,7 +320,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Material(
+    return _AnimatedPressCard(child: Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(22),
       child: InkWell(
@@ -361,7 +366,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildFullCard({
@@ -369,7 +374,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Material(
+    return _AnimatedPressCard(child: Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(22),
       child: InkWell(
@@ -412,7 +417,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -473,5 +478,49 @@ class _SalesSparklinePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SalesSparklinePainter oldDelegate) {
     return oldDelegate.values != values || oldDelegate.lineColor != lineColor;
+  }
+}
+
+
+class _AnimatedPressCard extends StatefulWidget {
+  final Widget child;
+  const _AnimatedPressCard({required this.child});
+
+  @override
+  State<_AnimatedPressCard> createState() => _AnimatedPressCardState();
+}
+
+class _AnimatedPressCardState extends State<_AnimatedPressCard> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 100),
+      lowerBound: 0.98,
+      upperBound: 1.0,
+      value: 1.0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => _controller.reverse(),
+      onTapUp: (_) => _controller.forward(),
+      onTapCancel: () => _controller.forward(),
+      child: ScaleTransition(
+        scale: _controller,
+        child: widget.child,
+      ),
+    );
   }
 }
