@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'theme/app_theme.dart';
-import 'services/data_service.dart';
 import 'services/settings_service.dart';
 import 'services/sound_service.dart';
 import 'screens/home_screen.dart';
@@ -11,7 +10,6 @@ import 'database/database_gate.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  DataService.instance.initialize();
   SettingsService.instance.initialize();
   runApp(const TajerAmazonApp());
 }
