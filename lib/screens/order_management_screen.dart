@@ -332,6 +332,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         title: 'إلغاء الطلب',
         message: 'سيُنقل هذا الطلب إلى سلة المحذوفات.\nوعند استعادته سيرجع لنفس حالته السابقة.',
         confirmLabel: 'تأكيد الإلغاء',
+        cancelLabel: 'إغلاق',
         color: kDanger,
         action: () => appDb.cancelDeliveryOrder(opId));
     if (ok && mounted) _showSnack('تم نقل الطلب لسلة المحذوفات', kDanger);
@@ -343,6 +344,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         title: 'إرجاع من السائق',
         message: 'هل تريد إرجاع هذا الطلب من السائق؟ سيعود إلى الطلبات الجاهزة.',
         confirmLabel: 'إرجاع',
+        cancelLabel: 'إغلاق',
         color: kPrimary.withOpacity(0.78),
         action: () => appDb.returnOperationsFromDriver([opId]));
     if (ok && mounted) _showSnack('تم الإرجاع إلى الطلبات الجاهزة', kGreen);
@@ -356,6 +358,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         title: 'إرجاع من السائق',
         message: 'هل تريد إرجاع جميع طلبات العميل من السائق؟ ستعود إلى الطلبات الجاهزة.',
         confirmLabel: 'إرجاع',
+        cancelLabel: 'إغلاق',
         color: kPrimary.withOpacity(0.78),
         action: () => appDb.returnOperationsFromDriver(ids));
     if (ok && mounted) _showSnack('تم الإرجاع إلى الطلبات الجاهزة', kGreen);
@@ -433,6 +436,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
         title: 'إلغاء الطلب',
         message: 'سيتم نقل ${ids.length} طلب إلى سلة المحذوفات.\nوعند استعادتها سترجع لنفس حالتها السابقة.',
         confirmLabel: 'تأكيد الإلغاء',
+        cancelLabel: 'إغلاق',
         color: kDanger,
         action: () => appDb.deleteOperationsAsCard(ids));
     if (ok && mounted) _showSnack('تم نقل الطلبات لسلة المحذوفات', kDanger);
