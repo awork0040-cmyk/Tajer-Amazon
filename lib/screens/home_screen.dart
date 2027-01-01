@@ -1,189 +1,477 @@
-import '../utils/store_info.dart';
 import 'package:flutter/material.dart';
-import '../utils/constants.dart';
-
 import '../services/sound_service.dart';
-import 'quick_sale_screen.dart';
-import 'order_management_screen.dart';
-import 'sorting_screen.dart';
-import 'settings_screen.dart';
+import '../utils/store_info.dart';
 import 'customer_list_screen.dart';
+import 'order_management_screen.dart';
 import 'qr_display_screen.dart';
+import 'quick_sale_screen.dart';
+import 'settings_screen.dart';
+import 'sorting_screen.dart';
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({Key? key}) : super(key: key);
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
 
-  BoxDecoration _neumorphicDecoration({Color? color, double radius = 16}) {
-    return BoxDecoration(
-      color: color ?? kSurfaceColor,
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: Colors.white.withOpacity(0.05), width: 1),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(0.5),
-          blurRadius: 10,
-          offset: const Offset(0, 5),
-        ),
-      ],
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _selectedPeriodIndex = 0;
+
+  static const Color _bgColor = Color(0xFF151922);
+  static const Color _cardColor = Color(0xFF232936);
+  static const Color _statsCardColor = Color(0xFF1D283A);
+  static const Color _borderColor = Color(0xFF343C4E);
+  static const Color _statsBorderColor = Color(0xFF3B6FE6);
+  static const Color _activeTabColor = Color(0xFF3A4150);
+  static const Color _accentBlue = Color(0xFF3B6FE6);
+  static const Color _sparklineColor = Color(0xFF6EA8FF);
+  static const Color _textPrimary = Color(0xFFF3F5F8);
+  static const Color _textSecondary = Color(0xFF9AA3B2);
+
+  static const List<String> _periods = ['اليوم', 'أسبوع', 'شهر', '6 أشهر'];
+  static const List<String> _salesValues = [
+    '1,245,000 د.ع',
+    '7,890,000 د.ع',
+    '31,420,000 د.ع',
+    '184,650,000 د.ع',
+  ];
+  static const List<String> _salesLabels = [
+    'مبيعات اليوم',
+    'مبيعات الأسبوع',
+    'مبيعات الشهر',
+    'مبيعات 6 أشهر',
+  ];
+  static const List<List<double>> _salesSeries = [
+    [0.25, 0.40, 0.35, 0.58, 0.52, 0.78, 0.85],
+    [0.30, 0.45, 0.42, 0.60, 0.70, 0.66, 0.90],
+    [0.20, 0.38, 0.55, 0.48, 0.72, 0.80, 0.95],
+    [0.35, 0.50, 0.47, 0.68, 0.74, 0.86, 1.00],
+  ];
+
+  void _openScreen(Widget screen) {
+    SoundService.instance.playTap();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Builder(
-      builder: (context) {
-        return Scaffold(
-          backgroundColor: kScaffoldBg,
-          appBar: AppBar(
-            backgroundColor: kSurfaceColor,
-            elevation: 0,
-            centerTitle: true,
-            title: Text(
-              kStoreName,
-              style: const TextStyle(
-                color: kTextPrimary,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: _bgColor,
+        appBar: AppBar(
+          backgroundColor: _bgColor,
+          elevation: 0,
+          centerTitle: true,
+          leading: IconButton(
+            onPressed: () => SoundService.instance.playTap(),
+            icon: const Icon(Icons.notifications_none, color: _textPrimary),
+          ),
+          title: const Text(
+            kStoreName,
+            style: const TextStyle(
+              color: _textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 20,
             ),
           ),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.all(16.0),
-              children: [
-                _buildListCard(
-                  context: context,
-                  subtitle: 'تسجيل عمليات البيع والطباعة الفورية',
-                  title: 'البيع المباشر',
-                  icon: Icons.point_of_sale,
-                  color: const Color(0xFF4CAF50),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QuickSaleScreen())),
-                ),
-                const SizedBox(height: 12),
-                _buildListCard(
-                  context: context,
-                  title: 'إدارة الطلبات',
-                  subtitle: 'مراجعة وتأكيد وتوصيل الطلبات',
-                  icon: Icons.fact_check,
-                  color: const Color(0xFFFF9800),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderManagementScreen())),
-                ),
-                const SizedBox(height: 12),
-                _buildListCard(
-                  context: context,
-                  title: 'الفرز',
-                  subtitle: 'توزيع الطلبات على الرفوف والوجبات',
-                  icon: Icons.sort,
-                  color: const Color(0xFF2196F3),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SortingScreen())),
-                ),
-                const SizedBox(height: 12),
-                _buildListCard(
-                  context: context,
-                  title: 'عارض QR',
-                  subtitle: 'مسح الملصقات لمعرفة تفاصيل الطلبات',
-                  icon: Icons.qr_code_2,
-                  color: const Color(0xFF673AB7),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QrDisplayScreen())),
-                ),
-                const SizedBox(height: 12),
-                _buildListCard(
-                  context: context,
-                  title: 'العملاء',
-                  subtitle: 'عرض وإدارة قائمة العملاء',
-                  icon: Icons.people,
-                  color: const Color(0xFF00BCD4),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomerListScreen())),
-                ),
-                const SizedBox(height: 12),
-                _buildListCard(
-                  context: context,
-                  title: 'الإعدادات',
-                  subtitle: 'الطابعة، الأصوات، والنسخ الاحتياطي',
-                  icon: Icons.settings,
-                  color: kTextSecondary,
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
-                ),
-              ],
+          actions: [
+            IconButton(
+              onPressed: () => _openScreen(const SettingsScreen()),
+              icon: const Icon(Icons.settings_outlined, color: _textPrimary),
             ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildListCard({
-    required BuildContext context,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          SoundService.instance.playTap();
-          onTap();
-        },
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: _neumorphicDecoration(),
-          child: Row(
+          ],
+        ),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
-              Container(
-                width: 55,
-                height: 55,
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.15),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: color.withOpacity(0.15),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
+              _buildStatsCard(),
+              const SizedBox(height: 16),
+              _buildDirectSaleCard(),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildHalfCard(
+                      title: 'إدارة الطلبات',
+                      subtitle: 'مراجعة وتأكيد وتوصيل الطلبات',
+                      onTap: () => _openScreen(const OrderManagementScreen()),
                     ),
-                  ],
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, color: color, size: 28),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildHalfCard(
+                      title: 'الفرز',
+                      subtitle: 'توزيع الطلبات على الرفوف والوجبات',
+                      onTap: () => _openScreen(const SortingScreen()),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: kTextPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        color: kTextSecondary,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
+              const SizedBox(height: 14),
+              _buildFullCard(
+                title: 'قارئ QR',
+                subtitle: 'مسح الملصقات لمعرفة تفاصيل الطلبات',
+                onTap: () => _openScreen(const QrDisplayScreen()),
               ),
-              const SizedBox(width: 8),
-              const Icon(
-                Icons.arrow_back_ios_new,
-                color: kTextSecondary,
-                size: 18,
+              const SizedBox(height: 14),
+              _buildFullCard(
+                title: 'العملاء',
+                subtitle: 'عرض وإدارة قائمة العملاء',
+                onTap: () => _openScreen(const CustomerListScreen()),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildStatsCard() {
+    final points = _salesSeries[_selectedPeriodIndex];
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            _statsCardColor.withValues(alpha: 0.96),
+            _bgColor.withValues(alpha: 0.92),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: _statsBorderColor.withValues(alpha: 0.28),
+          width: 0.8,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'إحصائيات المبيعات',
+            style: TextStyle(
+              color: _textPrimary,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Text(
+                '+12%',
+                style: TextStyle(
+                  color: _sparklineColor,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _salesValues[_selectedPeriodIndex],
+                  textAlign: TextAlign.left,
+                  style: const TextStyle(
+                    color: _textPrimary,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _salesLabels[_selectedPeriodIndex],
+            textAlign: TextAlign.left,
+            style: const TextStyle(
+              color: _textSecondary,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 46,
+            child: CustomPaint(
+              painter: _SalesSparklinePainter(
+                values: points,
+                lineColor: _sparklineColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: _bgColor.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: List.generate(_periods.length, (index) {
+                final selected = index == _selectedPeriodIndex;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _selectedPeriodIndex = index),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected ? _activeTabColor : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Center(
+                        child: Text(
+                          _periods[index],
+                          style: TextStyle(
+                            color: selected ? _textPrimary : _textSecondary,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDirectSaleCard() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [
+            _cardColor.withValues(alpha: 0.92),
+            _bgColor.withValues(alpha: 0.85),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _borderColor.withValues(alpha: 0.45), width: 0.8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'البيع المباشر',
+            style: TextStyle(
+              color: _textPrimary,
+              fontSize: 23,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'تسجيل عمليات البيع والطباعة الفورية',
+            style: TextStyle(
+              color: _textSecondary.withValues(alpha: 0.85),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Material(
+            color: _accentBlue,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _openScreen(const QuickSaleScreen()),
+              child: const SizedBox(
+                height: 52,
+                child: Center(
+                  child: Text(
+                    'بيع الآن',
+                    style: TextStyle(
+                      color: _textPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHalfCard({
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Container(
+          height: 165,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                _cardColor.withValues(alpha: 0.88),
+                _bgColor.withValues(alpha: 0.82),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: _borderColor.withValues(alpha: 0.45), width: 0.8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: _textPrimary,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: _textSecondary.withValues(alpha: 0.85),
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFullCard({
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [
+                _cardColor.withValues(alpha: 0.86),
+                _bgColor.withValues(alpha: 0.82),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: _borderColor.withValues(alpha: 0.45), width: 0.8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: _textPrimary,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: _textSecondary.withValues(alpha: 0.85),
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SalesSparklinePainter extends CustomPainter {
+  final List<double> values;
+  final Color lineColor;
+
+  const _SalesSparklinePainter({
+    required this.values,
+    required this.lineColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.length < 2) return;
+
+    final path = Path();
+    final stepX = size.width / (values.length - 1);
+
+    for (var i = 0; i < values.length; i++) {
+      final x = i * stepX;
+      final clamped = values[i].clamp(0.0, 1.0);
+      final y = size.height - (clamped * (size.height - 8)) - 4;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+
+    final fillPath = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          lineColor.withValues(alpha: 0.28),
+          lineColor.withValues(alpha: 0.0),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+
+    canvas.drawPath(fillPath, fillPaint);
+
+    final linePaint = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawPath(path, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SalesSparklinePainter oldDelegate) {
+    return oldDelegate.values != values || oldDelegate.lineColor != lineColor;
   }
 }
